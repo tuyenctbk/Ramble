@@ -1,0 +1,6 @@
+{
+  "name": "Ramble",
+  "description": "Minimalist ramble-to-action voice notes app that turns messy speech into summaries, calendar tasks, email drafts, and posts with graceful quota and offline fallbacks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

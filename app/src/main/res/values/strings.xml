@@ -1,0 +1,191 @@
+<resources>
+    <string name="app_name">Ramble</string>
+    <string name="app_tagline">Speak freely. Act clearly.</string>
+    <string name="header_subtitle_default">Voice Notes &amp; Tasks</string>
+    <string name="header_subtitle_lang">Notes · %1$s</string>
+
+    <!-- Widgets, Tile & Shortcuts -->
+    <string name="widget_record_label">Quick Record</string>
+    <string name="widget_record_description">Start a voice note in one tap</string>
+    <string name="qs_tile_label">Quick Ramble</string>
+    <string name="widget_tasks_label">Today\'s Tasks</string>
+    <string name="widget_tasks_title">Today\'s Tasks</string>
+    <string name="widget_tasks_description">Top open tasks and one-tap voice capture</string>
+    <string name="widget_tasks_empty">All clear. Tap mic to record.</string>
+    <string name="widget_tasks_empty_short">All clear</string>
+    <string name="shortcut_record_short">Record</string>
+    <string name="shortcut_record_long">Start a voice note</string>
+    <string name="shortcut_morning_short">Morning Plan</string>
+    <string name="shortcut_morning_long">Start Morning Plan walk</string>
+    <string name="shortcut_type_short">Type Note</string>
+    <string name="shortcut_type_long">Type or paste a note</string>
+
+    <!-- Common Actions & Navigation -->
+    <string name="tab_feed">Notes</string>
+    <string name="tab_tasks">Tasks</string>
+    <string name="action_refine">Refine</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_unpin">Unpin</string>
+    <string name="action_archive">Archive</string>
+    <string name="action_unarchive">Restore</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_back">Back</string>
+    <string name="action_next">Next</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
+    <string name="action_options">Options</string>
+
+    <!-- Header & Quota -->
+    <string name="quota_free_remaining">%1$d / %2$d left</string>
+    <string name="quota_credits_left">%1$d left</string>
+    <string name="quota_byok_active">Own Key</string>
+    <string name="quota_pro_active">Pro</string>
+    <string name="quota_free_mode">Offline Mode</string>
+    <string name="quota_pack_remaining">%1$d credits</string>
+    <string name="quota_exceeded_badge">Limit reached</string>
+    <string name="quota_approaching_title">%1$d%% of monthly AI notes used</string>
+    <string name="quota_limit_title">Monthly limit reached — recording stays open</string>
+    <string name="quota_eco_lite">Eco Lite</string>
+    <string name="quota_grace_bonus">+3 Bonus</string>
+    <string name="quota_usage">Usage</string>
+    <string name="search_placeholder">Search notes, tags, or tasks…</string>
+    <string name="cd_open_plans">Settings and usage</string>
+    <string name="cd_search_notes">Search notes</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_open_insights">Daily summary and Q&amp;A</string>
+
+    <!-- Daily Summary -->
+    <string name="daily_digest_eyebrow">DAILY SUMMARY &amp; Q&amp;A</string>
+    <string name="daily_digest_subtitle">Recap and ask about your %1$d notes</string>
+
+    <!-- Recording & Capture -->
+    <string name="record_cta_idle">Tap to record</string>
+    <string name="record_cta_recording">Recording — tap to stop</string>
+    <string name="record_cta_paused">Paused</string>
+    <string name="record_dictate">Dictate</string>
+    <string name="record_type">Type</string>
+    <string name="record_custom">Custom</string>
+    <string name="record_walk_mode">Walk Mode</string>
+    <string name="cd_start_recording">Start recording</string>
+    <string name="cd_stop_recording">Stop and organize</string>
+    <string name="cd_pause_recording">Pause</string>
+    <string name="cd_resume_recording">Resume</string>
+    <string name="cd_cancel_recording">Discard</string>
+    <string name="cd_type_ramble">Type a note</string>
+    <string name="mic_permission_title">Microphone access</string>
+    <string name="mic_permission_body">Needed to record voice notes on your phone, even offline.</string>
+    <string name="mic_permission_grant">Allow Mic</string>
+    <string name="mic_permission_denied_hint">Mic denied. Type a note below or enable access in Settings.</string>
+
+    <!-- Walk Mode -->
+    <string name="walk_mode_title">WALK MODE</string>
+    <string name="walk_mode_style_format">Style: %1$s</string>
+    <string name="walk_prompts">Prompts</string>
+    <string name="walk_prompts_change">Change</string>
+    <string name="walk_speakers">Speakers</string>
+    <string name="walk_speakers_on">Speakers On</string>
+    <string name="walk_prev_cue">Previous</string>
+    <string name="walk_next_cue">Next</string>
+    <string name="walk_start">Start Walk Note</string>
+    <string name="walk_flag">Flag Moment</string>
+    <string name="walk_stop">Stop &amp; Save</string>
+    <string name="walk_append_stop">Append &amp; Merge</string>
+    <string name="walk_hint_default">Big buttons for one hand. Tap Flag to mark key moments.</string>
+    <string name="walk_hint_meeting">Meeting mode on — speakers are labeled automatically.</string>
+    <string name="cd_exit_walk_mode">Exit Walk Mode</string>
+
+    <!-- Welcome Onboarding -->
+    <string name="onboarding_start">Start Ramble</string>
+    <string name="onboarding_step1_title">Think out loud.\nWe handle the notes.</string>
+    <string name="onboarding_step1_body">Tap the red mic while walking or resting. Works offline and saves on your phone first.</string>
+    <string name="onboarding_step2_title">One note,\nready for action.</string>
+    <string name="onboarding_step2_body">Ramble pulls out what matters so you stay organized effortlessly.</string>
+    <string name="onboarding_feat_tasks_title">Checklists &amp; Reminders</string>
+    <string name="onboarding_feat_tasks_sub">Spoken errands become tasks with bell alerts.</string>
+    <string name="onboarding_feat_cal_title">Calendar &amp; Email Drafts</string>
+    <string name="onboarding_feat_cal_sub">Open pre-filled events and emails in one tap.</string>
+    <string name="onboarding_feat_ask_title">Ask Your Notes Out Loud</string>
+    <string name="onboarding_feat_ask_sub">Ask by voice in Insights and hear the answer.</string>
+    <string name="onboarding_feat_widgets_title">Shortcuts &amp; Home Widget</string>
+    <string name="onboarding_feat_widgets_sub">One-tap icon shortcuts and Today\'s Tasks widget.</string>
+    <string name="onboarding_step3_title">Make it comfortable</string>
+    <string name="onboarding_step3_body">Change these anytime in Settings.</string>
+    <string name="onboarding_reading_size">Text Size</string>
+    <string name="onboarding_autofiling_title">Auto-Filing</string>
+    <string name="onboarding_autofiling_sub">Sort notes into Work, Personal, or Ideas.</string>
+    <string name="onboarding_starter_title">Add a sample note</string>
+    <string name="onboarding_starter_sub">Try checklists and Read Aloud right away.</string>
+
+    <!-- Typed Note Dialog -->
+    <string name="typed_dialog_title">Type or Paste Note</string>
+    <string name="typed_dialog_body">Great for quiet rooms. Ramble turns rough text into clean notes and tasks.</string>
+    <string name="typed_dialog_hint">e.g., Meet Alex tomorrow at 2pm, email Sarah the deck, buy coffee…</string>
+    <string name="typed_dialog_import">Import Audio File</string>
+    <string name="typed_dialog_submit">Organize</string>
+
+    <!-- Output Modes -->
+    <string name="mode_bullets">Bullets</string>
+    <string name="mode_tasks">Tasks</string>
+    <string name="mode_email">Email</string>
+    <string name="mode_post">Post</string>
+    <string name="mode_prose">Prose</string>
+
+    <!-- Status Badges -->
+    <string name="status_processing">Organizing…</string>
+    <string name="status_polished_cloud">Polished</string>
+    <string name="status_polished_byok">Own Key</string>
+    <string name="status_raw_local">Saved (Basic)</string>
+    <string name="status_queued_retry">Waiting for net</string>
+    <string name="status_quota_saved">Saved offline</string>
+
+    <!-- Action Chips -->
+    <string name="action_calendar">Add to Calendar</string>
+    <string name="action_email">Draft Email</string>
+    <string name="action_share_md">Share</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_reformat">Re-format</string>
+    <string name="action_retry_ai">Polish</string>
+    <string name="action_copy_prompt">Copy for AI</string>
+    <string name="action_external_ai">External AI</string>
+    <string name="action_upgrade">Options</string>
+
+    <!-- Empty State -->
+    <string name="empty_title">Think out loud.</string>
+    <string name="empty_subtitle">Tap the red mic below and speak naturally. Ramble turns voice into clean notes, tasks, calendar events, and email drafts.</string>
+    <string name="empty_try_sample">Type a quick note</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="notif_channel_recording_name">Voice Recording</string>
+    <string name="notif_channel_recording_desc">Pocket and screen-off recording controls</string>
+    <string name="notif_channel_polish_name">Note Organizing</string>
+    <string name="notif_channel_polish_desc">Notifies when queued notes finish organizing</string>
+    <string name="notif_recording_title">Recording…</string>
+    <string name="notif_paused_title">Paused</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_resume">Resume</string>
+    <string name="notif_action_stop">Stop &amp; Save</string>
+    <string name="notif_polished_title">Note ready</string>
+
+    <!-- Snackbars & Messages -->
+    <string name="msg_copied">Copied</string>
+    <string name="msg_prompt_copied">Copied for any AI app</string>
+    <string name="msg_no_email_app">No email app found</string>
+    <string name="msg_no_calendar_app">No calendar app found</string>
+    <string name="msg_note_deleted">Note deleted</string>
+    <string name="msg_saved_locally_quota">Saved on your phone. Recording stays open.</string>
+    <string name="msg_queued_offline">Saved offline. Will organize when online.</string>
+
+    <!-- Low-Frequency Suggestions (Update / Rate / Share) -->
+    <string name="suggest_update_title">Update available</string>
+    <string name="suggest_update_body">A newer version of Ramble is ready on Google Play with improvements.</string>
+    <string name="suggest_update_body_ver">Ramble %1$s is ready on Google Play with improvements.</string>
+    <string name="suggest_update_cta">Update</string>
+    <string name="suggest_rate_title">Enjoying Ramble?</string>
+    <string name="suggest_rate_body">A quick rating on Google Play helps others discover Ramble.</string>
+    <string name="suggest_rate_cta">Rate</string>
+    <string name="suggest_share_title">Share Ramble</string>
+    <string name="suggest_share_body">Know someone who thinks out loud? Share Ramble with them.</string>
+    <string name="suggest_share_cta">Share</string>
+    <string name="suggest_later">Later</string>
+    <string name="suggest_dont_ask">Don\'t ask again</string>
+</resources>
