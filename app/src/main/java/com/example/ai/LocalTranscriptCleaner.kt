@@ -52,7 +52,7 @@ object LocalTranscriptCleaner {
     private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val TIME_REGEX = Regex("""(?i)\b(\d{1,2}(:\d{2})?\s?(am|pm)|noon|midnight)\b""")
     private val DATE_HINT_REGEX = Regex(
-        """(?i)\b(today|tomorrow|next week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"""
+        """(?i)\b(today|tonight|tomorrow|this week|next week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"""
     )
     private val ACTION_VERB_REGEX = Regex(
         """(?i)\b(need to|have to|must|remember to|don't forget|schedule|book|call|email|send|buy|finish|prepare|follow up|check|review|text|message|meet|submit)\b"""
@@ -196,21 +196,37 @@ object LocalTranscriptCleaner {
     ): StructuredRambleResult {
         val base = cleanAndFormat(rawTranscript.ifBlank { currentBody }, mode)
         val lower = instruction.lowercase()
+        val isShorter = "short" in lower || "tight" in lower || "brief" in lower
+        val isWarmer = "warm" in lower || "friendly" in lower
+        val isDirect = "direct" in lower || "punchy" in lower || "executive" in lower
+        val isMoreTasks = !isShorter && !isWarmer && !isDirect &&
+            ("checklist" in lower || "break" in lower || "task" in lower || "action" in lower)
         val refinedBody = when {
-            "short" in lower || "tight" in lower || "brief" in lower -> {
+            isShorter -> {
                 val shortBullets = base.bullets.take(3).map { it.take(100) }
                 if (shortBullets.isNotEmpty()) shortBullets.joinToString("\n") { "• $it" } else base.formattedBody.take(180)
             }
-            "task" in lower || "action" in lower -> {
+            isWarmer -> {
+                "Hope you're doing well!\n\n${base.formattedBody}\n\nThanks so much!"
+            }
+            isDirect -> {
+                val directLines = base.bullets.ifEmpty { splitIntoSentences(base.transcript) }
+                    .map { line ->
+                        line.replace(
+                            Regex("""(?i)^(just wanted to|i think|maybe|probably|hope you're doing well|please feel free to|if you have time|let's try to)\s+"""),
+                            ""
+                        ).trim().trimEnd('.').replaceFirstChar { it.uppercase() }
+                    }
+                    .filter { it.isNotBlank() }
+                directLines.joinToString("\n") { "• $it" }.ifBlank { base.formattedBody }
+            }
+            isMoreTasks -> {
                 val expanded = splitIntoSentences(base.transcript).take(6)
                 expanded.joinToString("\n") { "☐ ${it.trimEnd('.')}" }
             }
-            "warm" in lower -> {
-                "Hope you're doing well!\n\n${base.formattedBody}\n\nThanks so much!"
-            }
             else -> base.formattedBody
         }
-        val refinedTasks = if ("task" in lower || "action" in lower) {
+        val refinedTasks = if (isMoreTasks) {
             splitIntoSentences(base.transcript).take(6).map { it.trimEnd('.') }
         } else {
             base.tasks

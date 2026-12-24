@@ -1,0 +1,7 @@
+# Copy these signing properties into your gitignored local.properties (alongside sdk.dir).
+# RELEASE_STORE_FILE accepts project-relative paths, absolute paths, or ~/Documents/common_release_key.jks.
+# On macOS, Gradle also auto-detects ~/Documents/common_release_key.jks and /Documents/common_release_key.jks.
+RELEASE_STORE_FILE=~/Documents/common_release_key.jks
+RELEASE_STORE_PASSWORD=your_store_password
+RELEASE_KEY_ALIAS=dpad_hero_alias
+RELEASE_KEY_PASSWORD=your_key_password

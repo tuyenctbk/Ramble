@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -33,16 +33,16 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.DailyDigestResult
 import com.example.audio.ReadAloudUiState
@@ -61,7 +63,7 @@ import com.example.data.local.RambleNoteEntity
 import com.example.ui.InsightsUiState
 import kotlin.math.roundToInt
 
-private enum class InsightsTab(val label: String) {
+enum class InsightsTab(val label: String) {
     DIGEST("Daily Digest"),
     ASK("Ask My Notes"),
     WEEKLY("Weekly Stats")
@@ -88,25 +90,69 @@ fun InsightsSheet(
     onVoiceAskQuestion: () -> Unit = {},
     onToggleReadAloudAnswer: (Int, String) -> Unit = { _, _ -> },
     onOpenCitedNote: (Long) -> Unit,
-    onFilterByTag: (String) -> Unit
+    onFilterByTag: (String) -> Unit,
+    initialTab: InsightsTab = InsightsTab.DIGEST
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by remember { mutableStateOf(InsightsTab.DIGEST) }
-    var questionInput by remember { mutableStateOf("") }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        InsightsSheetContent(
+            insightsState = insightsState,
+            weeklyInsights = weeklyInsights,
+            readAloudState = readAloudState,
+            notes = notes,
+            onDismiss = onDismiss,
+            onRefreshDigest = onRefreshDigest,
+            onToggleReadAloudDigest = onToggleReadAloudDigest,
+            onAskQuestion = onAskQuestion,
+            onVoiceAskQuestion = onVoiceAskQuestion,
+            onToggleReadAloudAnswer = onToggleReadAloudAnswer,
+            onOpenCitedNote = onOpenCitedNote,
+            onFilterByTag = onFilterByTag,
+            initialTab = initialTab
+        )
+    }
+}
+
+@Composable
+fun InsightsSheetContent(
+    insightsState: InsightsUiState,
+    weeklyInsights: WeeklyInsightsData,
+    readAloudState: ReadAloudUiState,
+    notes: List<RambleNoteEntity>,
+    onDismiss: () -> Unit,
+    onRefreshDigest: () -> Unit,
+    onToggleReadAloudDigest: (DailyDigestResult) -> Unit,
+    onAskQuestion: (String) -> Unit,
+    onVoiceAskQuestion: () -> Unit = {},
+    onToggleReadAloudAnswer: (Int, String) -> Unit = { _, _ -> },
+    onOpenCitedNote: (Long) -> Unit,
+    onFilterByTag: (String) -> Unit,
+    initialTab: InsightsTab = InsightsTab.DIGEST,
+    modifier: Modifier = Modifier
+) {
+    var selectedTab by remember { mutableStateOf(initialTab) }
+    var questionInput by remember { mutableStateOf("") }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -121,22 +167,57 @@ fun InsightsSheet(
                     style = MaterialTheme.typography.headlineMedium
                 )
             }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("close_insights_sheet_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close insights",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 InsightsTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = tab == selectedTab,
+                    val isSelected = tab == selectedTab
+                    Surface(
                         onClick = { selectedTab = tab },
-                        label = { Text(tab.label) },
-                        modifier = Modifier.testTag("insights_tab_${tab.name.lowercase()}")
-                    )
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        shadowElevation = if (isSelected) 2.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("insights_tab_${tab.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
+        }
 
             when (selectedTab) {
                 InsightsTab.DIGEST -> {
@@ -427,8 +508,8 @@ fun InsightsSheet(
                                             if (cited != null) {
                                                 AssistChip(
                                                     onClick = {
-                                                        onDismiss()
                                                         onOpenCitedNote(cited.id)
+                                                        onDismiss()
                                                     },
                                                     label = { Text(cited.title) },
                                                     leadingIcon = {
@@ -458,14 +539,13 @@ fun InsightsSheet(
                     WeeklyStatsTabContent(
                         weeklyInsights = weeklyInsights,
                         onTagClick = { tag ->
-                            onDismiss()
                             onFilterByTag(tag)
+                            onDismiss()
                         }
                     )
                 }
             }
         }
-    }
 }
 
 @Composable

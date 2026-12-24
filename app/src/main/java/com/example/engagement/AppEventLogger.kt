@@ -73,16 +73,19 @@ class AppEventLogger(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val lock = Any()
+    private var cachedRecentEventsCount: Int = runCatching { readEventArray().length() }.getOrDefault(0)
 
     private val _snapshot = MutableStateFlow(readSnapshot())
     val snapshot: StateFlow<EngagementSnapshot> = _snapshot.asStateFlow()
 
     val sessionStartedAtMs: Long = System.currentTimeMillis()
+    @Volatile
     private var promptShownThisSession: Boolean = false
 
     fun hasShownPromptThisSession(): Boolean = promptShownThisSession
 
-    fun markSessionStart(nowMs: Long = System.currentTimeMillis()) {
+    fun markSessionStart(nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
         val firstLaunch = prefs.getLong(KEY_FIRST_LAUNCH_MS, 0L).let { if (it <= 0L) nowMs else it }
         val newSessionCount = prefs.getInt(KEY_SESSION_COUNT, 0) + 1
         val dayKey = formatDayKey(nowMs)
@@ -95,13 +98,21 @@ class AppEventLogger(context: Context) {
             .putStringSet(KEY_ACTIVE_DAYS, activeDays)
             .apply()
 
-        logEvent(AppEventType.APP_SESSION_START, "session=$newSessionCount", nowMs)
+        logEventLocked(AppEventType.APP_SESSION_START, "session=$newSessionCount", nowMs)
     }
 
     fun logEvent(
         type: AppEventType,
         metadata: String = "",
         nowMs: Long = System.currentTimeMillis()
+    ) = synchronized(lock) {
+        logEventLocked(type, metadata, nowMs)
+    }
+
+    private fun logEventLocked(
+        type: AppEventType,
+        metadata: String,
+        nowMs: Long
     ) {
         val editor = prefs.edit()
         when (type) {
@@ -147,6 +158,10 @@ class AppEventLogger(context: Context) {
                 editor.putInt(KEY_UPDATE_SHOWN_COUNT, count)
                 editor.putLong(KEY_UPDATE_LAST_SHOWN_MS, nowMs)
             }
+            AppEventType.PROMPT_ACCEPTED_UPDATE -> {
+                val targetVersion = prefs.getInt(KEY_LATEST_VERSION_CODE, 0)
+                editor.putInt(KEY_UPDATE_OPTED_OUT_VERSION, targetVersion)
+            }
             AppEventType.PROMPT_OPTED_OUT_UPDATE -> {
                 val targetVersion = prefs.getInt(KEY_LATEST_VERSION_CODE, 0)
                 editor.putInt(KEY_UPDATE_OPTED_OUT_VERSION, targetVersion)
@@ -167,6 +182,7 @@ class AppEventLogger(context: Context) {
         for (i in start until events.length()) {
             trimmed.put(events.get(i))
         }
+        cachedRecentEventsCount = trimmed.length()
         editor.putString(KEY_EVENTS_LOG, trimmed.toString())
         editor.apply()
 
@@ -177,8 +193,8 @@ class AppEventLogger(context: Context) {
      * Records a newer available release version when fetched from Play/Remote Config.
      * No update prompt is ever triggered unless latestKnownVersionCode > BuildConfig.VERSION_CODE.
      */
-    fun registerAvailableUpdate(versionCode: Int, versionName: String) {
-        if (versionCode <= 0) return
+    fun registerAvailableUpdate(versionCode: Int, versionName: String) = synchronized(lock) {
+        if (versionCode <= 0) return@synchronized
         prefs.edit()
             .putInt(KEY_LATEST_VERSION_CODE, versionCode)
             .putString(KEY_LATEST_VERSION_NAME, versionName)
@@ -186,9 +202,9 @@ class AppEventLogger(context: Context) {
         _snapshot.value = readSnapshot()
     }
 
-    fun readRecentEvents(): List<LoggedAppEvent> {
+    fun readRecentEvents(): List<LoggedAppEvent> = synchronized(lock) {
         val arr = readEventArray()
-        return buildList {
+        buildList {
             for (i in arr.length() - 1 downTo 0) {
                 val obj = arr.optJSONObject(i) ?: continue
                 add(
@@ -232,7 +248,7 @@ class AppEventLogger(context: Context) {
             updateShownCountForVersion = prefs.getInt(KEY_UPDATE_SHOWN_COUNT, 0),
             updateLastShownAtMs = prefs.getLong(KEY_UPDATE_LAST_SHOWN_MS, 0L),
             updateOptedOutVersionCode = prefs.getInt(KEY_UPDATE_OPTED_OUT_VERSION, 0),
-            recentEventsCount = readEventArray().length()
+            recentEventsCount = cachedRecentEventsCount
         )
     }
 

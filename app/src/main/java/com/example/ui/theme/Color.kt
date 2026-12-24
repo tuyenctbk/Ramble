@@ -3,7 +3,7 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Tactile Editorial Warmth & Swiss Utility Palette
-val VermilionPrimary = Color(0xFFE64A2E)
+val VermilionPrimary = Color(0xFFD43E22)
 val VermilionDark = Color(0xFFFF7A61)
 val VermilionContainerLight = Color(0xFFFFE5DF)
 val VermilionContainerDark = Color(0xFF5A1D12)
@@ -13,7 +13,7 @@ val ForestSecondaryDark = Color(0xFF7FD1AE)
 val ForestContainerLight = Color(0xFFDCEEE6)
 val ForestContainerDark = Color(0xFF14382A)
 
-val OchreTertiary = Color(0xFFB86A14)
+val OchreTertiary = Color(0xFF9E570B)
 val OchreTertiaryDark = Color(0xFFF3B76B)
 val OchreContainerLight = Color(0xFFFFEDD6)
 val OchreContainerDark = Color(0xFF4C2C07)

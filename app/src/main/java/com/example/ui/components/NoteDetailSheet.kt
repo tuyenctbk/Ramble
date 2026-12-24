@@ -12,18 +12,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Archive
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -63,10 +63,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,7 +141,10 @@ fun NoteDetailSheet(
     onDraftEmail: (EmailActionPayload) -> Unit,
     onExternalAiEscapeHatch: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -269,7 +273,6 @@ fun NoteDetailContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .then(if (!isEmbeddedPane) Modifier.navigationBarsPadding() else Modifier)
             .padding(horizontal = 20.dp)
             .padding(top = if (isEmbeddedPane) 16.dp else 0.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -284,8 +287,8 @@ fun NoteDetailContent(
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f)
                 )
-                if (!note.isTrashed) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!note.isTrashed) {
                         IconButton(
                             onClick = onTogglePin,
                             modifier = Modifier.testTag("detail_pin_button")
@@ -317,6 +320,18 @@ fun NoteDetailContent(
                                 imageVector = Icons.Filled.DeleteOutline,
                                 contentDescription = "Move voice note to Recently Deleted",
                                 tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    if (!isEmbeddedPane) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("close_note_detail_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close note details",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -522,7 +537,8 @@ fun NoteDetailContent(
             }
 
             // Attached Photo Context Preview Card
-            if (photoBitmap != null) {
+            val attachedPhoto = photoBitmap
+            if (attachedPhoto != null) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
@@ -534,7 +550,7 @@ fun NoteDetailContent(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Image(
-                                bitmap = photoBitmap!!,
+                                bitmap = attachedPhoto,
                                 contentDescription = "Attached note reference photo",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -542,22 +558,24 @@ fun NoteDetailContent(
                                     .height(170.dp)
                                     .clip(RoundedCornerShape(12.dp))
                             )
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = onRemovePhoto,
-                                    modifier = Modifier.testTag("remove_photo_button")
+                            if (!note.isTrashed) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove attached photo",
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    IconButton(
+                                        onClick = onRemovePhoto,
+                                        modifier = Modifier.testTag("remove_photo_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove attached photo",
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -572,17 +590,19 @@ fun NoteDetailContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            TextButton(
-                                onClick = onReanalyzeWithPhoto,
-                                modifier = Modifier.testTag("reanalyze_photo_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Analyze Photo + Note")
+                            if (!note.isTrashed) {
+                                TextButton(
+                                    onClick = onReanalyzeWithPhoto,
+                                    modifier = Modifier.testTag("reanalyze_photo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Analyze Photo + Note")
+                                }
                             }
                         }
                     }
@@ -631,14 +651,16 @@ fun NoteDetailContent(
                         }
                     }
                 }
-                val kb = (note.audioSizeBytes / 1024L).coerceAtLeast(1L)
-                OutlinedButton(
-                    onClick = onRemoveAudioOnly,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("delete_audio_only_button")
-                ) {
-                    Text("Remove Recording ($kb KB) — Keep Text & Tasks")
+                if (!note.isTrashed) {
+                    val kb = (note.audioSizeBytes / 1024L).coerceAtLeast(1L)
+                    OutlinedButton(
+                        onClick = onRemoveAudioOnly,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_audio_only_button")
+                    ) {
+                        Text("Remove Recording ($kb KB) — Keep Text & Tasks")
+                    }
                 }
             } else if (bookmarks.isNotEmpty()) {
                 Text(
@@ -746,14 +768,23 @@ fun NoteDetailContent(
                             tags.forEach { tag ->
                                 InputChip(
                                     selected = true,
-                                    onClick = { onUpdateTags(tags.filterNot { it.equals(tag, ignoreCase = true) }) },
+                                    enabled = !note.isTrashed,
+                                    onClick = {
+                                        if (!note.isTrashed) {
+                                            onUpdateTags(tags.filterNot { it.equals(tag, ignoreCase = true) })
+                                        }
+                                    },
                                     label = { Text("#$tag") },
-                                    trailingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Remove tag $tag",
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                    trailingIcon = if (!note.isTrashed) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Remove tag $tag",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
                                     },
                                     modifier = Modifier.testTag("remove_tag_chip_${tag.lowercase()}")
                                 )
@@ -761,61 +792,67 @@ fun NoteDetailContent(
                         }
                     } else {
                         Text(
-                            text = "No tags yet — add a custom tag or pick a suggestion below.",
+                            text = if (note.isTrashed) {
+                                "No tags on this note."
+                            } else {
+                                "No tags yet — add a custom tag or pick a suggestion below."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = newTagInput,
-                            onValueChange = { newTagInput = it },
-                            placeholder = { Text("Add custom tag…") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("add_tag_input")
-                        )
-                        IconButton(
-                            onClick = {
-                                val cleaned = newTagInput.replace("#", "").trim()
-                                if (cleaned.isNotBlank()) {
-                                    onUpdateTags(tags + cleaned)
-                                    newTagInput = ""
-                                }
-                            },
-                            enabled = newTagInput.replace("#", "").isNotBlank(),
-                            modifier = Modifier.testTag("add_tag_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Add tag",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    val remainingSuggestions = SUGGESTED_TAGS.filter { suggestion ->
-                        tags.none { it.equals(suggestion, ignoreCase = true) }
-                    }
-                    if (remainingSuggestions.isNotEmpty()) {
+                    if (!note.isTrashed) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            remainingSuggestions.forEach { suggestion ->
-                                AssistChip(
-                                    onClick = { onUpdateTags(tags + suggestion) },
-                                    label = { Text("+ #$suggestion") },
-                                    modifier = Modifier.testTag("suggest_tag_${suggestion.lowercase()}")
+                            OutlinedTextField(
+                                value = newTagInput,
+                                onValueChange = { newTagInput = it },
+                                placeholder = { Text("Add custom tag…") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("add_tag_input")
+                            )
+                            IconButton(
+                                onClick = {
+                                    val cleaned = newTagInput.replace("#", "").trim()
+                                    if (cleaned.isNotBlank()) {
+                                        onUpdateTags(tags + cleaned)
+                                        newTagInput = ""
+                                    }
+                                },
+                                enabled = newTagInput.replace("#", "").isNotBlank(),
+                                modifier = Modifier.testTag("add_tag_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Add tag",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                        }
+
+                        val remainingSuggestions = SUGGESTED_TAGS.filter { suggestion ->
+                            tags.none { it.equals(suggestion, ignoreCase = true) }
+                        }
+                        if (remainingSuggestions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                remainingSuggestions.forEach { suggestion ->
+                                    AssistChip(
+                                        onClick = { onUpdateTags(tags + suggestion) },
+                                        label = { Text("+ #$suggestion") },
+                                        modifier = Modifier.testTag("suggest_tag_${suggestion.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -824,7 +861,8 @@ fun NoteDetailContent(
 
             OutlinedTextField(
                 value = editedTitle,
-                onValueChange = { editedTitle = it },
+                onValueChange = { if (!note.isTrashed) editedTitle = it },
+                readOnly = note.isTrashed,
                 label = { Text("Title") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -839,15 +877,17 @@ fun NoteDetailContent(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "Polished Output (${note.mode.label})",
+                        text = "Polished Output (${note.modeDisplayLabel})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = note.formattedBody,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = note.formattedBody,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
                 }
             }
 
@@ -914,7 +954,10 @@ fun NoteDetailContent(
                             ) {
                                 Checkbox(
                                     checked = isChecked,
-                                    onCheckedChange = { onToggleTaskChecked(idx) },
+                                    enabled = !note.isTrashed,
+                                    onCheckedChange = {
+                                        if (!note.isTrashed) onToggleTaskChecked(idx)
+                                    },
                                     modifier = Modifier.testTag("detail_task_checkbox_$idx")
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -928,24 +971,26 @@ fun NoteDetailContent(
                                             MaterialTheme.colorScheme.onSurface
                                         }
                                     )
-                                    val hasBadge = (meta != null && meta.priority != TaskPriority.MEDIUM) ||
-                                        !meta?.dueHint.isNullOrBlank()
-                                    if (hasBadge) {
+                                    val priority = meta?.priority ?: TaskPriority.MEDIUM
+                                    val dueHint = meta?.dueHint.orEmpty()
+                                    val hasPriorityBadge = priority != TaskPriority.MEDIUM
+                                    val hasDueBadge = dueHint.isNotBlank()
+                                    if (hasPriorityBadge || hasDueBadge) {
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (meta != null && meta.priority != TaskPriority.MEDIUM) {
+                                            if (hasPriorityBadge) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = if (meta.priority == TaskPriority.HIGH) {
+                                                    color = if (priority == TaskPriority.HIGH) {
                                                         MaterialTheme.colorScheme.errorContainer
                                                     } else {
                                                         MaterialTheme.colorScheme.surfaceVariant
                                                     }
                                                 ) {
                                                     Text(
-                                                        text = meta.priority.label.uppercase(),
+                                                        text = priority.label.uppercase(),
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (meta.priority == TaskPriority.HIGH) {
+                                                        color = if (priority == TaskPriority.HIGH) {
                                                             MaterialTheme.colorScheme.onErrorContainer
                                                         } else {
                                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -954,13 +999,13 @@ fun NoteDetailContent(
                                                     )
                                                 }
                                             }
-                                            if (!meta?.dueHint.isNullOrBlank()) {
+                                            if (hasDueBadge) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
                                                     color = MaterialTheme.colorScheme.secondaryContainer
                                                 ) {
                                                     Text(
-                                                        text = meta!!.dueHint,
+                                                        text = dueHint,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1064,71 +1109,73 @@ fun NoteDetailContent(
             }
 
             // Smart Follow-Up Actions Card
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Smart Follow-Up Actions",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FollowUpAction.entries.forEach { action ->
-                            AssistChip(
-                                onClick = { onApplyFollowUp(action.instruction) },
-                                label = { Text(action.label) },
-                                modifier = Modifier.testTag("detail_followup_${action.name.lowercase()}")
+            if (!note.isTrashed) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Smart Follow-Up Actions",
+                                style = MaterialTheme.typography.titleSmall
                             )
                         }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customFollowUp,
-                            onValueChange = { customFollowUp = it },
-                            placeholder = { Text("Ask AI: e.g., translate to Spanish, turn into agenda…") },
-                            singleLine = true,
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("custom_followup_input")
-                        )
-                        IconButton(
-                            onClick = {
-                                if (customFollowUp.isNotBlank()) {
-                                    onApplyFollowUp(customFollowUp.trim())
-                                    customFollowUp = ""
-                                }
-                            },
-                            enabled = customFollowUp.isNotBlank(),
-                            modifier = Modifier.testTag("submit_custom_followup_button")
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Apply follow-up refinement",
-                                tint = MaterialTheme.colorScheme.primary
+                            FollowUpAction.entries.forEach { action ->
+                                AssistChip(
+                                    onClick = { onApplyFollowUp(action.instruction) },
+                                    label = { Text(action.label) },
+                                    modifier = Modifier.testTag("detail_followup_${action.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = customFollowUp,
+                                onValueChange = { customFollowUp = it },
+                                placeholder = { Text("Ask AI: e.g., translate to Spanish, turn into agenda…") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("custom_followup_input")
                             )
+                            IconButton(
+                                onClick = {
+                                    if (customFollowUp.isNotBlank()) {
+                                        onApplyFollowUp(customFollowUp.trim())
+                                        customFollowUp = ""
+                                    }
+                                },
+                                enabled = customFollowUp.isNotBlank(),
+                                modifier = Modifier.testTag("submit_custom_followup_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Apply follow-up refinement",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -1300,8 +1347,9 @@ fun NoteDetailContent(
 
             OutlinedTextField(
                 value = editedTranscript,
-                onValueChange = { editedTranscript = it },
-                label = { Text("Raw Transcript (Editable)") },
+                onValueChange = { if (!note.isTrashed) editedTranscript = it },
+                readOnly = note.isTrashed,
+                label = { Text(if (note.isTrashed) "Raw Transcript (Read-only)" else "Raw Transcript (Editable)") },
                 minLines = 3,
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth()
@@ -1316,7 +1364,7 @@ fun NoteDetailContent(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1324,22 +1372,24 @@ fun NoteDetailContent(
                     Text("External AI")
                 }
 
-                Button(
-                    onClick = {
-                        onSaveEdits(editedTitle, editedTranscript)
-                        if (!isEmbeddedPane) onDismiss()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("save_note_edits_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Save,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Changes")
+                if (!note.isTrashed) {
+                    Button(
+                        onClick = {
+                            onSaveEdits(editedTitle, editedTranscript)
+                            if (!isEmbeddedPane) onDismiss()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_note_edits_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save Changes")
+                    }
                 }
             }
     }

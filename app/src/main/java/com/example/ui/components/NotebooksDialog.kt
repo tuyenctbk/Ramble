@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
@@ -35,9 +35,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,12 +61,13 @@ import com.example.data.local.RambleNotebook
 @Composable
 fun notebookAccentColor(color: NotebookColor): Color {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
     return when (color) {
         NotebookColor.TERRACOTTA -> scheme.primary
         NotebookColor.FOREST -> scheme.secondary
-        NotebookColor.COBALT -> scheme.tertiary
-        NotebookColor.AMBER -> scheme.primary.copy(alpha = 0.78f)
-        NotebookColor.PLUM -> scheme.secondary.copy(alpha = 0.78f)
+        NotebookColor.COBALT -> if (isDark) Color(0xFF7EB4F5) else Color(0xFF235CA8)
+        NotebookColor.AMBER -> if (isDark) Color(0xFFF3B76B) else Color(0xFF9E570B)
+        NotebookColor.PLUM -> if (isDark) Color(0xFFCFA0E8) else Color(0xFF6B3A8A)
     }
 }
 
@@ -81,7 +84,10 @@ fun NotebooksDialog(
     onCreateNotebook: (String, OutputMode, String?, NotebookColor) -> Unit,
     onDeleteNotebook: (String) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     var newName by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(NotebookColor.TERRACOTTA) }
     var selectedDefaultMode by remember { mutableStateOf(OutputMode.BULLETS) }
@@ -90,15 +96,14 @@ fun NotebooksDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
@@ -130,6 +135,16 @@ fun NotebooksDialog(
                         text = "Switch context and auto-pick your preferred Output Mode",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_notebooks_sheet_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close workspaces",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

@@ -57,13 +57,17 @@ object RambleAnalytics {
     )
 
     fun computeWeeklyInsights(allNotes: List<RambleNoteEntity>): WeeklyInsightsData {
-        val validNotes = allNotes.filter { !it.isTrashed }
+        val validNotes = allNotes.filter { !it.isTrashed && !it.isArchived }
         if (validNotes.isEmpty()) {
             return WeeklyInsightsData(dailyActivity = buildEmptyWeekDays())
         }
 
         val todayDayNum = dayKey(System.currentTimeMillis())
-        val activeDayNumbers = validNotes.map { dayKey(it.createdAt) }.distinct().sorted()
+        val activeDayNumbers = validNotes
+            .map { dayKey(it.createdAt) }
+            .filter { it <= todayDayNum }
+            .distinct()
+            .sorted()
 
         // Current streak (consecutive days ending today or yesterday)
         val daySet = activeDayNumbers.toSet()
@@ -79,7 +83,8 @@ object RambleAnalytics {
         var run = 0
         var prevDay: Long? = null
         activeDayNumbers.forEach { d ->
-            run = if (prevDay != null && d == prevDay!! + 1L) run + 1 else 1
+            val previous = prevDay
+            run = if (previous != null && d == previous + 1L) run + 1 else 1
             if (run > longestStreak) longestStreak = run
             prevDay = d
         }
@@ -87,7 +92,7 @@ object RambleAnalytics {
         // Last 7 days breakdown (6 days ago -> today)
         val dayLabelFmt = SimpleDateFormat("EEE", Locale.getDefault())
         val weekStartDay = todayDayNum - 6L
-        val notesThisWeekList = validNotes.filter { dayKey(it.createdAt) >= weekStartDay }
+        val notesThisWeekList = validNotes.filter { dayKey(it.createdAt) in weekStartDay..todayDayNum }
 
         val byDay = notesThisWeekList.groupBy { dayKey(it.createdAt) }
         val dailyActivity = (0..6).map { offset ->
@@ -118,14 +123,21 @@ object RambleAnalytics {
             completedTasks += checked.count { it in tasks.indices }
         }
 
-        val tagCounts = validNotes
-            .flatMap { it.parseTags() }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
+        val tagBuckets = mutableMapOf<String, MutableList<String>>()
+        validNotes.flatMap { it.parseTags() }.forEach { rawTag ->
+            val clean = rawTag.trim()
+            if (clean.isNotEmpty()) {
+                tagBuckets.getOrPut(clean.lowercase(Locale.ROOT)) { mutableListOf() }.add(clean)
+            }
+        }
+        val tagCounts = tagBuckets.values
+            .map { variants ->
+                val display = variants.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: variants.first()
+                display to variants.size
+            }
+            .sortedByDescending { it.second }
             .take(5)
-        val maxTagCount = tagCounts.firstOrNull()?.value?.coerceAtLeast(1) ?: 1
+        val maxTagCount = tagCounts.firstOrNull()?.second?.coerceAtLeast(1) ?: 1
         val topTopics = tagCounts.map { (tag, count) ->
             TopicTrendItem(
                 tag = tag,
@@ -163,7 +175,7 @@ object RambleAnalytics {
         allNotes: List<RambleNoteEntity>,
         limit: Int = 3
     ): List<RelatedNoteSuggestion> {
-        val targetTags = target.parseTags().map { it.lowercase() }.toSet()
+        val targetTags = target.parseTags().map { it.lowercase(Locale.ROOT) }.toSet()
         val targetKeywords = extractKeywords("${target.title} ${target.formattedBody}")
 
         return allNotes
@@ -171,7 +183,7 @@ object RambleAnalytics {
             .filter { it.id != target.id && !it.isTrashed }
             .mapNotNull { candidate ->
                 val candTags = candidate.parseTags()
-                val sharedTags = candTags.filter { it.lowercase() in targetTags }
+                val sharedTags = candTags.filter { it.lowercase(Locale.ROOT) in targetTags }
                 val candKeywords = extractKeywords("${candidate.title} ${candidate.formattedBody}")
                 val sharedKeywords = targetKeywords.intersect(candKeywords)
                 val sameModeBonus = if (candidate.modeKey == target.modeKey) 1 else 0
@@ -195,8 +207,8 @@ object RambleAnalytics {
     }
 
     private fun extractKeywords(text: String): Set<String> {
-        return text.lowercase(Locale.US)
-            .split(Regex("[^a-z0-9]+"))
+        return text.lowercase(Locale.ROOT)
+            .split(Regex("""[^\p{L}\p{N}]+"""))
             .filter { it.length >= 4 && it !in STOP_WORDS }
             .toSet()
     }
@@ -209,14 +221,8 @@ object RambleAnalytics {
     }
 
     private fun dayKey(millis: Long): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = millis
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return cal.timeInMillis / (24L * 60L * 60L * 1000L)
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        return Math.floorDiv(millis + cal.timeZone.getOffset(millis), 86_400_000L)
     }
 
     private fun buildEmptyWeekDays(): List<DailyActivityPoint> {

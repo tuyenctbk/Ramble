@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Tamanho do texto</string>
     <string name="onboarding_autofiling_title">Auto-organizar</string>
     <string name="onboarding_autofiling_sub">Separa notas em Trabalho, Pessoal ou Ideias.</string>
-    <string name="onboarding_starter_title">Adicionar nota exemplo</string>
-    <string name="onboarding_starter_sub">Teste listas e leitura em voz alta já.</string>
     <string name="typed_dialog_title">Digitar ou colar nota</string>
     <string name="typed_dialog_body">Ótimo para locais silenciosos. Transforma texto em notas e tarefas.</string>
     <string name="typed_dialog_hint">ex.: Reunião com Alex amanhã às 14h, enviar relatório, comprar café…</string>

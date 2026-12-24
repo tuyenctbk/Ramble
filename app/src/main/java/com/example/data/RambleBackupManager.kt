@@ -131,7 +131,7 @@ object RambleBackupManager {
     ): Boolean {
         return runCatching {
             val payload = serializeBackup(notes, quotaState)
-            context.contentResolver.openOutputStream(uri)?.use { out ->
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(payload.toByteArray(Charsets.UTF_8))
                 out.flush()
             } != null
@@ -140,12 +140,21 @@ object RambleBackupManager {
 
     fun readBackupFromUri(context: Context, uri: Uri): Result<ParsedRambleBackup> {
         return runCatching {
+            val maxBytes = 15 * 1024 * 1024
             val rawJson = context.contentResolver.openInputStream(uri)?.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.size > 15 * 1024 * 1024) {
-                    throw IllegalArgumentException("Backup file exceeds 15 MB limit.")
+                val baos = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalArgumentException("Backup file exceeds 15 MB limit.")
+                    }
+                    baos.write(buffer, 0, read)
                 }
-                bytes.toString(Charsets.UTF_8)
+                baos.toByteArray().toString(Charsets.UTF_8)
             } ?: throw IllegalStateException("Could not open backup file.")
 
             parseBackup(rawJson)
@@ -155,7 +164,8 @@ object RambleBackupManager {
     fun parseBackup(rawJson: String): ParsedRambleBackup {
         val root = JSONObject(rawJson)
         val schemaVersion = root.optInt("schemaVersion", 0)
-        if (schemaVersion <= 0 || !root.has("notes")) {
+        val notesArr = root.optJSONArray("notes")
+        if (schemaVersion !in 1..SCHEMA_VERSION || notesArr == null) {
             throw IllegalArgumentException("This file is not a valid Ramble JSON backup.")
         }
 
@@ -165,9 +175,9 @@ object RambleBackupManager {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val name = obj.optString("name", "").trim()
-                    val instruction = obj.optString("instruction", "").trim()
-                    val id = obj.optString("id", "").trim().ifBlank { UUID.randomUUID().toString().take(8) }
+                    val name = obj.optNullableString("name").orEmpty().trim()
+                    val instruction = obj.optNullableString("instruction").orEmpty().trim()
+                    val id = obj.optNullableString("id").orEmpty().trim().ifBlank { UUID.randomUUID().toString().take(8) }
                     if (name.isNotBlank() && instruction.isNotBlank()) {
                         add(CustomOutputMode(id = id, name = name, instruction = instruction))
                     }
@@ -180,11 +190,11 @@ object RambleBackupManager {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val name = obj.optString("name", "").trim()
-                    val id = obj.optString("id", "").trim().ifBlank { UUID.randomUUID().toString().take(8) }
-                    val defaultModeKey = obj.optString("defaultModeKey", OutputMode.BULLETS.key).trim()
-                    val customId = obj.optString("defaultCustomModeId", "").trim().takeIf { it.isNotBlank() }
-                    val colorKey = obj.optString("colorKey", NotebookColor.TERRACOTTA.key).trim()
+                    val name = obj.optNullableString("name").orEmpty().trim()
+                    val id = obj.optNullableString("id").orEmpty().trim().ifBlank { UUID.randomUUID().toString().take(8) }
+                    val defaultModeKey = obj.optNullableString("defaultModeKey")?.trim().orEmpty().ifBlank { OutputMode.BULLETS.key }
+                    val customId = obj.optNullableString("defaultCustomModeId")?.trim()?.takeIf { it.isNotBlank() }
+                    val colorKey = obj.optNullableString("colorKey")?.trim().orEmpty().ifBlank { NotebookColor.TERRACOTTA.key }
                     if (name.isNotBlank()) {
                         add(RambleNotebook(id, name, defaultModeKey, customId, colorKey))
                     }
@@ -192,15 +202,14 @@ object RambleBackupManager {
             }
         }
 
-        val notesArr = root.optJSONArray("notes") ?: JSONArray()
         val notes = buildList {
             for (i in 0 until notesArr.length()) {
                 val obj = notesArr.optJSONObject(i) ?: continue
-                val title = obj.optString("title", "").trim().ifBlank { "Restored Voice Note" }
+                val title = obj.optNullableString("title").orEmpty().trim().ifBlank { "Restored Voice Note" }
                 val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                 val updatedAt = obj.optLong("updatedAt", createdAt)
-                val statusKey = obj.optString("statusKey", PolishStatus.RAW_LOCAL.key)
-                    .takeIf { it != PolishStatus.PROCESSING.key }
+                val statusKey = obj.optNullableString("statusKey")
+                    ?.takeIf { it != PolishStatus.PROCESSING.key }
                     ?: PolishStatus.RAW_LOCAL.key
 
                 add(
@@ -209,28 +218,28 @@ object RambleBackupManager {
                         createdAt = createdAt,
                         updatedAt = updatedAt,
                         title = title,
-                        modeKey = obj.optString("modeKey", OutputMode.BULLETS.key),
+                        modeKey = obj.optNullableString("modeKey").orEmpty().ifBlank { OutputMode.BULLETS.key },
                         statusKey = statusKey,
-                        statusDetail = obj.optString("statusDetail", ""),
+                        statusDetail = obj.optNullableString("statusDetail").orEmpty(),
                         audioFilePath = null,
                         durationMs = obj.optLong("durationMs", 0L),
                         audioSizeBytes = 0L,
-                        rawTranscript = obj.optString("rawTranscript", ""),
-                        formattedBody = obj.optString("formattedBody", ""),
-                        bulletsJson = obj.optString("bulletsJson", "[]"),
-                        tasksJson = obj.optString("tasksJson", "[]"),
-                        checkedTasksJson = obj.optString("checkedTasksJson", "[]"),
-                        taskMetaJson = obj.optString("taskMetaJson", "{}"),
-                        calendarJson = obj.optString("calendarJson", "").takeIf { it.isNotBlank() },
-                        emailJson = obj.optString("emailJson", "").takeIf { it.isNotBlank() },
-                        socialPost = obj.optString("socialPost", "").takeIf { it.isNotBlank() },
-                        modelUsed = obj.optString("modelUsed", "").takeIf { it.isNotBlank() } ?: "Restored Backup",
-                        tagsJson = obj.optString("tagsJson", "[]"),
-                        bookmarksJson = obj.optString("bookmarksJson", "[]"),
+                        rawTranscript = obj.optNullableString("rawTranscript").orEmpty(),
+                        formattedBody = obj.optNullableString("formattedBody").orEmpty(),
+                        bulletsJson = obj.optNullableString("bulletsJson").orEmpty().ifBlank { "[]" },
+                        tasksJson = obj.optNullableString("tasksJson").orEmpty().ifBlank { "[]" },
+                        checkedTasksJson = obj.optNullableString("checkedTasksJson").orEmpty().ifBlank { "[]" },
+                        taskMetaJson = obj.optNullableString("taskMetaJson").orEmpty().ifBlank { "{}" },
+                        calendarJson = obj.optNullableString("calendarJson"),
+                        emailJson = obj.optNullableString("emailJson"),
+                        socialPost = obj.optNullableString("socialPost"),
+                        modelUsed = obj.optNullableString("modelUsed") ?: "Restored Backup",
+                        tagsJson = obj.optNullableString("tagsJson").orEmpty().ifBlank { "[]" },
+                        bookmarksJson = obj.optNullableString("bookmarksJson").orEmpty().ifBlank { "[]" },
                         isPinned = obj.optBoolean("isPinned", false),
                         isArchived = obj.optBoolean("isArchived", false),
                         photoFilePath = null,
-                        notebookId = obj.optString("notebookId", "").takeIf { it.isNotBlank() }
+                        notebookId = obj.optNullableString("notebookId")
                     )
                 )
             }
@@ -242,13 +251,18 @@ object RambleBackupManager {
             notes = notes,
             customModes = customModes,
             notebooks = notebooks,
-            outputLanguage = prefsObj?.optString("outputLanguage", "")?.takeIf { it.isNotBlank() },
-            customGlossary = prefsObj?.optString("customGlossary", ""),
-            themeMode = prefsObj?.optString("themeMode", "")?.takeIf { it.isNotBlank() }?.let { AppThemeMode.fromKey(it) },
+            outputLanguage = prefsObj?.optNullableString("outputLanguage"),
+            customGlossary = prefsObj?.optNullableString("customGlossary"),
+            themeMode = prefsObj?.optNullableString("themeMode")?.let { AppThemeMode.fromKey(it) },
             audioRetentionDays = if (prefsObj?.has("audioRetentionDays") == true) prefsObj.optInt("audioRetentionDays", 0) else null,
             dailyReminderEnabled = if (prefsObj?.has("dailyReminderEnabled") == true) prefsObj.optBoolean("dailyReminderEnabled", false) else null,
             dailyReminderHour = if (prefsObj?.has("dailyReminderHour") == true) prefsObj.optInt("dailyReminderHour", 20) else null,
             dailyReminderMinute = if (prefsObj?.has("dailyReminderMinute") == true) prefsObj.optInt("dailyReminderMinute", 0) else null
         )
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key, "").takeIf { it.isNotBlank() }
     }
 }

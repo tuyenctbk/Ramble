@@ -21,23 +21,33 @@ class RambleQuickSettingsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        val isActiveRecording = RecordingController.state.value.phase != RecordingPhase.IDLE
         val launchIntent = Intent(this, MainActivity::class.java).apply {
-            action = MainActivity.ACTION_QUICK_RECORD
+            if (!isActiveRecording) {
+                action = MainActivity.ACTION_QUICK_RECORD
+            }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
 
         unlockAndRun {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    REQUEST_CODE_TILE,
-                    launchIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                startActivityAndCollapse(pendingIntent)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(launchIntent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val pendingIntent = PendingIntent.getActivity(
+                        this,
+                        REQUEST_CODE_TILE,
+                        launchIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    startActivityAndCollapse(pendingIntent)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(launchIntent)
+                }
+            } catch (_: Exception) {
+                try {
+                    startActivity(launchIntent)
+                } catch (_: Exception) {
+                }
             }
         }
     }

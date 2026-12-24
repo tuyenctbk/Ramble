@@ -36,6 +36,7 @@ import com.example.engagement.AppEventType
 import com.example.engagement.EngagementPromptManager
 import com.example.engagement.SuggestionType
 import com.example.engagement.TriggerMoment
+import com.example.security.BiometricLockHelper
 import com.example.worker.TaskReminderWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -195,7 +196,7 @@ data class RambleScreenState(
 class RambleViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = RambleRepository(application.applicationContext)
-    private val audioPlayer = AudioPlayerManager(viewModelScope)
+    private val audioPlayer = AudioPlayerManager(application.applicationContext, viewModelScope)
     private val readAloudManager = ReadAloudManager(application.applicationContext)
     private val eventLogger = AppEventLogger(application.applicationContext)
     private val _activeSuggestion = MutableStateFlow<SuggestionType?>(null)
@@ -302,7 +303,7 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
 
         // Parse each active note's tags once instead of repeatedly per filter/search pass
         val activeNoteTags = activeNotes.associate { it.id to it.parseTags() }
-        val availableTags = activeNoteTags.values
+        val topTags = activeNoteTags.values
             .flatten()
             .groupingBy { it }
             .eachCount()
@@ -312,10 +313,24 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
             .take(10)
 
         val effectiveFilter = when (val f = nav.feedFilter) {
-            is FeedFilter.Tag -> if (f.name in availableTags) f else FeedFilter.All
+            is FeedFilter.Tag -> {
+                val existsInActive = activeNoteTags.values.any { tags ->
+                    tags.any { it.equals(f.name, ignoreCase = true) }
+                }
+                if (existsInActive) f else FeedFilter.All
+            }
             is FeedFilter.Archived -> if (archivedNotes.isNotEmpty()) f else FeedFilter.All
             is FeedFilter.Trash -> if (trashedNotes.isNotEmpty()) f else FeedFilter.All
             else -> f
+        }
+
+        val availableTags = if (
+            effectiveFilter is FeedFilter.Tag &&
+            topTags.none { it.equals(effectiveFilter.name, ignoreCase = true) }
+        ) {
+            topTags + effectiveFilter.name
+        } else {
+            topTags
         }
 
         val feedPool = when (effectiveFilter) {
@@ -447,11 +462,27 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         modalFlagsFlow,
         _insightsState,
         _storageSummary,
-        combine(_selectedNoteIds, _appendTargetNoteId, readAloudManager.state, _activeSuggestion) { sel, appendId, tts, suggestion ->
-            ExtraTail(sel, appendId, tts, suggestion)
+        combine(
+            _selectedNoteIds,
+            _appendTargetNoteId,
+            readAloudManager.state,
+            _activeSuggestion,
+            eventLogger.snapshot
+        ) { sel, appendId, tts, suggestion, engSnapshot ->
+            ExtraTail(sel, appendId, tts, suggestion, engSnapshot.latestKnownVersionName)
         }
     ) { nav, dialogs, insights, storage, tail ->
-        ExtraUiBundle(nav, dialogs, insights, storage, tail.selectedNoteIds, tail.appendTargetNoteId, tail.readAloud, tail.activeSuggestion)
+        ExtraUiBundle(
+            nav = nav,
+            dialogs = dialogs,
+            insights = insights,
+            storage = storage,
+            selectedNoteIds = tail.selectedNoteIds,
+            appendTargetNoteId = tail.appendTargetNoteId,
+            readAloud = tail.readAloud,
+            activeSuggestion = tail.activeSuggestion,
+            availableUpdateVersionName = tail.availableUpdateVersionName
+        )
     }
 
     // High-frequency live streams (recording waveform, playback progress) no longer trigger JSON parsing or stats recomputation
@@ -511,9 +542,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
             showWalkMode = dialogs.showWalkMode,
             showNotebooksDialog = dialogs.showNotebooksDialog,
             showGuidedPromptsSheet = dialogs.showGuidedPromptsSheet,
-            showWelcomeOnboarding = dialogs.showWelcomeOnboarding || !quota.hasSeenOnboarding,
+            showWelcomeOnboarding = dialogs.showWelcomeOnboarding || (quota.isLoaded && !quota.hasSeenOnboarding),
             activeSuggestion = extra.activeSuggestion,
-            availableUpdateVersionName = eventLogger.snapshot.value.latestKnownVersionName
+            availableUpdateVersionName = extra.availableUpdateVersionName
         )
     }.stateIn(
         scope = viewModelScope,
@@ -528,34 +559,39 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            RecordingController.completedRecordings.collect { completed ->
-                val appendTargetId = _appendTargetNoteId.value
-                _appendTargetNoteId.value = null
-                val guided = _activeGuidedPrompt.value
-                _activeGuidedPrompt.value = null
-                val feedback = if (appendTargetId != null) {
-                    repository.appendVoiceFollowUpToNote(
-                        noteId = appendTargetId,
-                        followUpAudioPath = completed.filePath,
-                        durationMs = completed.durationMs,
-                        sizeBytes = completed.sizeBytes,
-                        bookmarksMs = completed.bookmarksMs
-                    )
-                } else {
-                    val quota = uiState.value.quotaState
-                    repository.captureAndPolishAudio(
-                        audioFilePath = completed.filePath,
-                        durationMs = completed.durationMs,
-                        sizeBytes = completed.sizeBytes,
-                        mode = quota.selectedMode,
-                        customMode = quota.activeCustomMode,
-                        bookmarksMs = completed.bookmarksMs,
-                        guidedPrompt = guided
-                    )
+            RecordingController.registerCollector()
+            try {
+                RecordingController.completedRecordings.collect { completed ->
+                    val appendTargetId = _appendTargetNoteId.value
+                    _appendTargetNoteId.value = null
+                    val guided = _activeGuidedPrompt.value
+                    _activeGuidedPrompt.value = null
+                    val feedback = if (appendTargetId != null) {
+                        repository.appendVoiceFollowUpToNote(
+                            noteId = appendTargetId,
+                            followUpAudioPath = completed.filePath,
+                            durationMs = completed.durationMs,
+                            sizeBytes = completed.sizeBytes,
+                            bookmarksMs = completed.bookmarksMs
+                        )
+                    } else {
+                        val quota = uiState.value.quotaState
+                        repository.captureAndPolishAudio(
+                            audioFilePath = completed.filePath,
+                            durationMs = completed.durationMs,
+                            sizeBytes = completed.sizeBytes,
+                            mode = quota.selectedMode,
+                            customMode = quota.activeCustomMode,
+                            bookmarksMs = completed.bookmarksMs,
+                            guidedPrompt = guided
+                        )
+                    }
+                    refreshStorageSummary()
+                    emitFeedbackSnackbar(feedback)
+                    logDelightEvent(AppEventType.NOTE_SAVED, TriggerMoment.NOTE_SAVED, "audio")
                 }
-                refreshStorageSummary()
-                emitFeedbackSnackbar(feedback)
-                logDelightEvent(AppEventType.NOTE_SAVED, TriggerMoment.NOTE_SAVED, "audio")
+            } finally {
+                RecordingController.unregisterCollector()
             }
         }
 
@@ -571,6 +607,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTab(tab: AppTab) {
+        if (_selectedTab.value != tab) {
+            _selectedNoteIds.value = emptySet()
+        }
         _selectedTab.value = tab
     }
 
@@ -661,6 +700,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setWalkModeVisible(visible: Boolean) {
         _showWalkMode.value = visible
+        if (visible) {
+            eventLogger.logEvent(AppEventType.WALK_MODE_USED)
+        }
     }
 
     fun selectNotebook(notebookId: String?) {
@@ -939,6 +981,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
             val ok = withContext(Dispatchers.IO) {
                 AndroidActionLauncher.writeVaultToUri(getApplication(), uri, notes)
             }
+            if (ok) {
+                eventLogger.logEvent(AppEventType.NOTE_EXPORTED, "format=md")
+            }
             postMessage(
                 if (ok) "Exported ${notes.size} notes!"
                 else "Could not save the exported notes file."
@@ -950,6 +995,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         val note = uiState.value.notes.firstOrNull { it.id == noteId } ?: return
         viewModelScope.launch {
             val ok = repository.exportNotePdfToUri(uri, note)
+            if (ok) {
+                eventLogger.logEvent(AppEventType.NOTE_EXPORTED, "format=pdf")
+            }
             postMessage(
                 if (ok) "Exported \"${note.title}\" as styled PDF!"
                 else "Could not export PDF document."
@@ -960,6 +1008,9 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
     fun exportFullBackupToUri(uri: Uri) {
         viewModelScope.launch {
             val (ok, count) = repository.exportFullBackupToUri(uri)
+            if (ok) {
+                eventLogger.logEvent(AppEventType.NOTE_EXPORTED, "format=json")
+            }
             postMessage(
                 if (ok) "Backed up $count notes, tasks & settings to JSON!"
                 else "Could not save JSON backup file."
@@ -1261,19 +1312,29 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setDailyReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        val current = uiState.value.quotaState
+        val resolvedHour = (hour ?: current.dailyReminderHour).coerceIn(0, 23)
+        val resolvedMinute = (minute ?: current.dailyReminderMinute).coerceIn(0, 59)
+        val resolvedLabel = QuotaState.REMINDER_TIME_PRESETS
+            .firstOrNull { it.hour == resolvedHour && it.minute == resolvedMinute }
+            ?.label
+            ?: run {
+                val h12 = when {
+                    resolvedHour == 0 -> 12
+                    resolvedHour > 12 -> resolvedHour - 12
+                    else -> resolvedHour
+                }
+                val amPm = if (resolvedHour < 12) "AM" else "PM"
+                String.format(java.util.Locale.US, "%d:%02d %s", h12, resolvedMinute, amPm)
+            }
         viewModelScope.launch {
             repository.setDailyReminder(enabled, hour, minute)
-            val updated = uiState.value.quotaState
-            val resolvedLabel = if (hour != null && minute != null) {
-                QuotaState.REMINDER_TIME_PRESETS.firstOrNull { it.hour == hour && it.minute == minute }?.label
-                    ?: updated.dailyReminderTimeLabel
-            } else {
-                updated.dailyReminderTimeLabel
+            val message = when {
+                enabled -> "Daily reminder set for $resolvedLabel"
+                hour != null || minute != null -> "Reminder time saved ($resolvedLabel) — turn on to activate"
+                else -> "Daily reminder turned off"
             }
-            postMessage(
-                if (enabled) "Daily reminder set for $resolvedLabel"
-                else "Daily reminder turned off"
-            )
+            postMessage(message)
         }
     }
 
@@ -1582,8 +1643,11 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveByokKey(rawKey: String) {
         viewModelScope.launch {
-            repository.saveByokKey(rawKey)
-            postMessage("Your own AI key is saved securely and turned on")
+            val saved = repository.saveByokKey(rawKey)
+            postMessage(
+                if (saved) "Your own AI key is saved securely and turned on"
+                else "Could not encrypt and save API key securely on this device."
+            )
         }
     }
 
@@ -1640,14 +1704,10 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         _replayWelcomeTour.value = true
     }
 
-    fun completeOnboarding(addStarterNote: Boolean) {
+    fun completeOnboarding() {
         _replayWelcomeTour.value = false
         viewModelScope.launch {
             repository.setHasSeenOnboarding(true)
-            if (addStarterNote) {
-                repository.createStarterSampleNote()
-                postMessage("Welcome note added — feel free to try it out!")
-            }
         }
     }
 
@@ -1694,6 +1754,7 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        BiometricLockHelper.cancelPending()
         audioPlayer.stop()
         readAloudManager.shutdown()
         super.onCleared()
@@ -1727,7 +1788,8 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         val selectedNoteIds: Set<Long>,
         val appendTargetNoteId: Long?,
         val readAloud: ReadAloudUiState,
-        val activeSuggestion: SuggestionType?
+        val activeSuggestion: SuggestionType?,
+        val availableUpdateVersionName: String
     )
 
     private data class ExtraUiBundle(
@@ -1738,6 +1800,7 @@ class RambleViewModel(application: Application) : AndroidViewModel(application) 
         val selectedNoteIds: Set<Long>,
         val appendTargetNoteId: Long?,
         val readAloud: ReadAloudUiState,
-        val activeSuggestion: SuggestionType?
+        val activeSuggestion: SuggestionType?,
+        val availableUpdateVersionName: String
     )
 }

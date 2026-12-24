@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Ukuran teks</string>
     <string name="onboarding_autofiling_title">Arsip otomatis</string>
     <string name="onboarding_autofiling_sub">Kelompokkan ke Kerja, Pribadi, atau Ide.</string>
-    <string name="onboarding_starter_title">Tambah catatan contoh</string>
-    <string name="onboarding_starter_sub">Coba daftar dan fitur baca keras sekarang.</string>
     <string name="typed_dialog_title">Ketik atau tempel catatan</string>
     <string name="typed_dialog_body">Cocok di tempat tenang. Mengubah draf menjadi catatan dan tugas rapi.</string>
     <string name="typed_dialog_hint">mis. Temui Alex besok jam 2, kirim email ke Sarah, beli kopi…</string>

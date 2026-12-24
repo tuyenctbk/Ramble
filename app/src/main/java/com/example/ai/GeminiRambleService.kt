@@ -440,7 +440,8 @@ class GeminiRambleService {
         customMode: CustomOutputMode? = null,
         outputLanguage: String = QuotaState.DEFAULT_OUTPUT_LANGUAGE,
         customGlossary: String = "",
-        byokApiKey: String? = null
+        byokApiKey: String? = null,
+        preferEconomyLite: Boolean = false
     ): AiPolishOutcome {
         if (notes.isEmpty()) {
             return AiPolishOutcome.PermanentFailure("Select at least 2 notes to merge.")
@@ -483,7 +484,8 @@ class GeminiRambleService {
             rawTranscript = combinedTranscript,
             mode = targetMode,
             instructionText = prompt,
-            byokApiKey = byokApiKey
+            byokApiKey = byokApiKey,
+            preferEconomyLite = preferEconomyLite
         )
     }
 
@@ -647,7 +649,7 @@ class GeminiRambleService {
             return cached
         }
         val outcome = if (useByok) {
-            polishWithByok(audioFilePath, photoFilePath, rawTranscript, mode, instructionText, byokApiKey!!)
+            polishWithByok(audioFilePath, photoFilePath, rawTranscript, mode, instructionText, byokApiKey)
         } else {
             polishWithFirebaseAi(audioFilePath, photoFilePath, rawTranscript, mode, instructionText, preferEconomyLite)
         }
@@ -784,14 +786,15 @@ class GeminiRambleService {
                 )
             }
 
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/${AiModelConfig.ECONOMY_LITE_MODEL}:generateContent?key=$apiKey"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/${AiModelConfig.ECONOMY_LITE_MODEL}:generateContent"
             val request = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
             byokHttpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
+                val rawBody = response.body.string()
                 if (!response.isSuccessful) {
                     val code = response.code
                     return@withContext if (code == 429 || code == 503 || code == 504) {
@@ -850,14 +853,15 @@ class GeminiRambleService {
                         .put("maxOutputTokens", 4096)
                 )
             }
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/${AiModelConfig.ECONOMY_LITE_MODEL}:generateContent?key=$apiKey"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/${AiModelConfig.ECONOMY_LITE_MODEL}:generateContent"
             val request = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
             byokHttpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
+                val rawBody = response.body.string()
                 if (!response.isSuccessful) {
                     return@withContext SynthesisOutcome.Error("BYOK request failed (HTTP ${response.code}).")
                 }
@@ -1069,13 +1073,26 @@ class GeminiRambleService {
         }
     }
 
+    private fun extractJsonObject(raw: String): JSONObject {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        val jsonPayload = if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        return JSONObject(jsonPayload)
+    }
+
     private fun parseDigestJson(
         jsonString: String,
         scopeLabel: String,
         noteCount: Int,
         engineLabel: String
     ): DailyDigestResult {
-        val obj = JSONObject(jsonString)
+        val obj = extractJsonObject(jsonString)
         return DailyDigestResult(
             scopeLabel = scopeLabel,
             headline = obj.optString("headline", "").trim().ifBlank { "Your Walking Digest" },
@@ -1093,7 +1110,7 @@ class GeminiRambleService {
         notes: List<RambleNoteEntity>,
         engineLabel: String
     ): AskNotesAnswer {
-        val obj = JSONObject(jsonString)
+        val obj = extractJsonObject(jsonString)
         val validIds = notes.map { it.id }.toSet()
         val arr = obj.optJSONArray("citedNoteIds")
         val cited = buildList {
@@ -1118,7 +1135,7 @@ class GeminiRambleService {
         fallbackTranscript: String,
         mode: OutputMode
     ): StructuredRambleResult {
-        val obj = JSONObject(jsonString)
+        val obj = extractJsonObject(jsonString)
         val title = obj.optString("title", "").trim().ifBlank { "Voice Note" }
         val transcript = obj.optString("transcript", "").trim().ifBlank { fallbackTranscript }
         val formattedBody = obj.optString("formattedBody", "").trim().ifBlank { transcript }

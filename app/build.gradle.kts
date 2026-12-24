@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,9 +10,50 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val localProperties = Properties().apply {
+  val localPropsFile = rootProject.file("local.properties")
+  if (localPropsFile.exists()) {
+    localPropsFile.inputStream().use { load(it) }
+  }
+}
+
+fun readSecret(key: String, defaultValue: String? = null): String? =
+  localProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+    ?: System.getenv(key)?.takeIf { it.isNotBlank() }
+    ?: defaultValue
+
+fun resolveKeystorePath(rawPath: String): File {
+  val expanded = if (rawPath.startsWith("~/")) {
+    File(System.getProperty("user.home"), rawPath.removePrefix("~/")).path
+  } else {
+    rawPath
+  }
+  val direct = File(expanded)
+  return if (direct.isAbsolute) direct else rootProject.file(expanded)
+}
+
+val releaseStorePath = readSecret("RELEASE_STORE_FILE", "common_release_key.jks")!!
+val releaseStorePassword = readSecret("RELEASE_STORE_PASSWORD") ?: readSecret("STORE_PASSWORD")
+val releaseKeyAlias = readSecret("RELEASE_KEY_ALIAS", "dpad_hero_alias")
+val releaseKeyPassword = readSecret("RELEASE_KEY_PASSWORD") ?: readSecret("KEY_PASSWORD")
+
+val releaseKeystoreCandidates = listOf(
+  resolveKeystorePath(releaseStorePath),
+  rootProject.file("common_release_key.jks"),
+  File(System.getProperty("user.home"), "Documents/common_release_key.jks"),
+  File("/Documents/common_release_key.jks")
+)
+val releaseStoreFile = releaseKeystoreCandidates.firstOrNull { it.exists() }
+  ?: releaseKeystoreCandidates.first()
+val hasReleaseSigning = releaseStoreFile.exists() &&
+  !releaseStorePassword.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPassword.isNullOrBlank()
+val localDebugKeystore = rootProject.file("debug.keystore")
+
 android {
   namespace = "com.example"
-  compileSdk { version = release(37) { minorApiLevel = 0 } }
+  compileSdk { version = release(37) { minorApiLevel = 2 } }
 
   defaultConfig {
     applicationId = "com.soloprono.rambleaction"
@@ -22,37 +65,45 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storeFile = releaseStoreFile
+      storePassword = releaseStorePassword
+      keyAlias = releaseKeyAlias
+      keyPassword = releaseKeyPassword
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    if (localDebugKeystore.exists()) {
+      create("debugConfig") {
+        storeFile = localDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
   }
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      } else {
+        logger.warn(
+          "Release signing not configured. Checked RELEASE_STORE_FILE ($releaseStorePath), " +
+            "project root common_release_key.jks, ~/Documents/common_release_key.jks, and " +
+            "/Documents/common_release_key.jks (plus required RELEASE_STORE_PASSWORD, " +
+            "RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD in local.properties). " +
+            "Building unsigned release artifact."
+        )
+      }
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      if (localDebugKeystore.exists()) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
     }
   }
   compileOptions {
@@ -99,6 +150,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -119,7 +171,7 @@ dependencies {
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

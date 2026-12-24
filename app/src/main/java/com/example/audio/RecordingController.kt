@@ -1,11 +1,13 @@
 package com.example.audio
 
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class RecordingPhase {
     IDLE,
@@ -32,18 +34,30 @@ object RecordingController {
     private val _state = MutableStateFlow(RecordingUiState())
     val state: StateFlow<RecordingUiState> = _state.asStateFlow()
 
-    private val _completedRecordings = MutableSharedFlow<CompletedRecording>(extraBufferCapacity = 4)
-    val completedRecordings: SharedFlow<CompletedRecording> = _completedRecordings.asSharedFlow()
+    private val _completedChannel = Channel<CompletedRecording>(capacity = Channel.BUFFERED)
+    val completedRecordings: Flow<CompletedRecording> = _completedChannel.receiveAsFlow()
 
-    internal fun updateState(transform: (RecordingUiState) -> RecordingUiState) {
-        _state.value = transform(_state.value)
+    private val activeCollectors = AtomicInteger(0)
+
+    fun registerCollector() {
+        activeCollectors.incrementAndGet()
     }
 
-    internal fun emitCompleted(recording: CompletedRecording) {
-        _completedRecordings.tryEmit(recording)
+    fun unregisterCollector() {
+        activeCollectors.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun hasActiveCollector(): Boolean = activeCollectors.get() > 0
+
+    internal fun updateState(transform: (RecordingUiState) -> RecordingUiState) {
+        _state.update(transform)
+    }
+
+    internal fun emitCompleted(recording: CompletedRecording): Boolean {
+        return _completedChannel.trySend(recording).isSuccess
     }
 
     fun clearError() {
-        _state.value = _state.value.copy(errorMessage = null)
+        _state.update { it.copy(errorMessage = null) }
     }
 }

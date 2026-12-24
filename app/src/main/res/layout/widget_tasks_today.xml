@@ -24,7 +24,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/widget_tasks_title"
-                android:textColor="#1F1B18"
+                android:textColor="@color/widget_text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -33,7 +33,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/widget_tasks_empty_short"
-                android:textColor="#6B6259"
+                android:textColor="@color/widget_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -67,7 +67,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/widget_tasks_empty"
-            android:textColor="#6B6259"
+            android:textColor="@color/widget_text_secondary"
             android:textSize="13sp" />
 
         <TextView
@@ -77,7 +77,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:paddingVertical="3dp"
-            android:textColor="#1F1B18"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp"
             android:visibility="gone" />
 
@@ -88,7 +88,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:paddingVertical="3dp"
-            android:textColor="#1F1B18"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp"
             android:visibility="gone" />
 
@@ -99,7 +99,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:paddingVertical="3dp"
-            android:textColor="#1F1B18"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>

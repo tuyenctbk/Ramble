@@ -148,7 +148,10 @@ data class RambleNoteEntity(
         return try {
             val arr = JSONArray(checkedTasksJson)
             buildSet {
-                for (i in 0 until arr.length()) add(arr.getInt(i))
+                for (i in 0 until arr.length()) {
+                    val idx = arr.optInt(i, -1)
+                    if (idx >= 0) add(idx)
+                }
             }
         } catch (_: Exception) {
             emptySet()
@@ -201,6 +204,14 @@ data class RambleNoteEntity(
             items.map { it.trim() }
                 .filter { it.isNotBlank() }
                 .distinctBy { it.lowercase() }
+                .forEach { arr.put(it) }
+            return arr.toString()
+        }
+
+        fun encodeIndexedStringList(items: List<String>): String {
+            val arr = JSONArray()
+            items.map { it.trim() }
+                .filter { it.isNotBlank() }
                 .forEach { arr.put(it) }
             return arr.toString()
         }

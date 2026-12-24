@@ -13,6 +13,8 @@
     <string name="widget_tasks_description">Top open tasks and one-tap voice capture</string>
     <string name="widget_tasks_empty">All clear. Tap mic to record.</string>
     <string name="widget_tasks_empty_short">All clear</string>
+    <string name="widget_tasks_locked_short">Locked</string>
+    <string name="widget_tasks_locked">Ramble is locked — tap to unlock</string>
     <string name="shortcut_record_short">Record</string>
     <string name="shortcut_record_long">Start a voice note</string>
     <string name="shortcut_morning_short">Morning Plan</string>
@@ -113,8 +115,6 @@
     <string name="onboarding_reading_size">Text Size</string>
     <string name="onboarding_autofiling_title">Auto-Filing</string>
     <string name="onboarding_autofiling_sub">Sort notes into Work, Personal, or Ideas.</string>
-    <string name="onboarding_starter_title">Add a sample note</string>
-    <string name="onboarding_starter_sub">Try checklists and Read Aloud right away.</string>
 
     <!-- Typed Note Dialog -->
     <string name="typed_dialog_title">Type or Paste Note</string>

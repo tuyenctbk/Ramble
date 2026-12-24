@@ -17,8 +17,10 @@ data class ReadAloudUiState(
 class ReadAloudManager(context: Context) {
 
     private val appContext = context.applicationContext
+    private val lock = Any()
     private var tts: TextToSpeech? = null
     private var initialized = false
+    private var isShutdown = false
     private var pendingSpeak: Pair<String, String>? = null
 
     private val _state = MutableStateFlow(ReadAloudUiState())
@@ -29,60 +31,95 @@ class ReadAloudManager(context: Context) {
     }
 
     private fun initEngine() {
+        synchronized(lock) {
+            if (isShutdown) return
+        }
         try {
-            tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    initialized = true
-                    tts?.language = Locale.getDefault()
-                    tts?.setSpeechRate(1.02f)
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            val key = utteranceId?.substringBefore("::")
-                            _state.value = _state.value.copy(
-                                activeKey = key,
-                                isSpeaking = true,
-                                isReady = true
-                            )
+            lateinit var engineInstance: TextToSpeech
+            engineInstance = TextToSpeech(appContext) { status ->
+                val pendingToRun: Pair<String, String>?
+                synchronized(lock) {
+                    if (isShutdown) {
+                        try {
+                            engineInstance.shutdown()
+                        } catch (_: Exception) {
                         }
-
-                        override fun onDone(utteranceId: String?) {
-                            val key = utteranceId?.substringBefore("::")
-                            if (_state.value.activeKey == key) {
+                        return@TextToSpeech
+                    }
+                    if (status == TextToSpeech.SUCCESS) {
+                        initialized = true
+                        engineInstance.language = Locale.getDefault()
+                        engineInstance.setSpeechRate(1.02f)
+                        engineInstance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                val key = utteranceId?.substringBefore("::")
                                 _state.value = _state.value.copy(
-                                    activeKey = null,
-                                    isSpeaking = false
+                                    activeKey = key,
+                                    isSpeaking = true,
+                                    isReady = true
                                 )
                             }
-                        }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            _state.value = _state.value.copy(
-                                activeKey = null,
-                                isSpeaking = false
-                            )
-                        }
+                            override fun onDone(utteranceId: String?) {
+                                val isFinal = utteranceId?.endsWith("::final") == true
+                                val key = utteranceId?.substringBefore("::")
+                                if (isFinal && _state.value.activeKey == key) {
+                                    _state.value = _state.value.copy(
+                                        activeKey = null,
+                                        isSpeaking = false
+                                    )
+                                }
+                            }
 
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            _state.value = _state.value.copy(
-                                activeKey = null,
-                                isSpeaking = false
-                            )
-                        }
-                    })
-                    _state.value = _state.value.copy(isReady = true)
-                    pendingSpeak?.let { (key, text) ->
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                val key = utteranceId?.substringBefore("::")
+                                if (key == null || _state.value.activeKey == key) {
+                                    _state.value = _state.value.copy(
+                                        activeKey = null,
+                                        isSpeaking = false
+                                    )
+                                }
+                            }
+
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                val key = utteranceId?.substringBefore("::")
+                                if (key == null || _state.value.activeKey == key) {
+                                    _state.value = _state.value.copy(
+                                        activeKey = null,
+                                        isSpeaking = false
+                                    )
+                                }
+                            }
+                        })
+                        _state.value = _state.value.copy(isReady = true)
+                        pendingToRun = pendingSpeak
                         pendingSpeak = null
-                        speakNow(key, text)
+                    } else {
+                        initialized = false
+                        pendingSpeak = null
+                        _state.value = ReadAloudUiState(isReady = false)
+                        pendingToRun = null
+                    }
+                }
+                pendingToRun?.let { (key, text) ->
+                    speakNow(key, text)
+                }
+            }
+            synchronized(lock) {
+                if (isShutdown) {
+                    try {
+                        engineInstance.shutdown()
+                    } catch (_: Exception) {
                     }
                 } else {
-                    initialized = false
-                    pendingSpeak = null
-                    _state.value = ReadAloudUiState(isReady = false)
+                    tts = engineInstance
                 }
             }
         } catch (_: Exception) {
-            initialized = false
+            synchronized(lock) {
+                initialized = false
+            }
             _state.value = ReadAloudUiState(isReady = false)
         }
     }
@@ -101,17 +138,28 @@ class ReadAloudManager(context: Context) {
             return false
         }
 
-        if (!initialized || tts == null) {
-            pendingSpeak = key to cleaned
-            if (tts == null) initEngine()
-            _state.value = _state.value.copy(activeKey = key, isSpeaking = true)
-            return true
+        val needsInit: Boolean
+        synchronized(lock) {
+            if (isShutdown) return false
+            if (!initialized || tts == null) {
+                pendingSpeak = key to cleaned
+                needsInit = tts == null
+                _state.value = _state.value.copy(activeKey = key, isSpeaking = true)
+            } else {
+                needsInit = false
+                return speakNowLocked(key, cleaned)
+            }
         }
-
-        return speakNow(key, cleaned)
+        if (needsInit) initEngine()
+        return true
     }
 
-    private fun speakNow(key: String, text: String): Boolean {
+    private fun speakNow(key: String, text: String): Boolean = synchronized(lock) {
+        if (isShutdown) return false
+        speakNowLocked(key, text)
+    }
+
+    private fun speakNowLocked(key: String, text: String): Boolean {
         val engine = tts ?: return false
         return try {
             engine.stop()
@@ -132,23 +180,31 @@ class ReadAloudManager(context: Context) {
     }
 
     fun stop() {
-        pendingSpeak = null
+        val engine = synchronized(lock) {
+            pendingSpeak = null
+            tts
+        }
         try {
-            tts?.stop()
+            engine?.stop()
         } catch (_: Exception) {
         }
         _state.value = _state.value.copy(activeKey = null, isSpeaking = false)
     }
 
     fun shutdown() {
-        pendingSpeak = null
+        val engine = synchronized(lock) {
+            isShutdown = true
+            pendingSpeak = null
+            val current = tts
+            tts = null
+            initialized = false
+            current
+        }
         try {
-            tts?.stop()
-            tts?.shutdown()
+            engine?.stop()
+            engine?.shutdown()
         } catch (_: Exception) {
         }
-        tts = null
-        initialized = false
         _state.value = ReadAloudUiState(isReady = false)
     }
 

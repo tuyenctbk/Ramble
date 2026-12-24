@@ -1,9 +1,11 @@
 package com.example.actions
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -13,6 +15,7 @@ import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import androidx.exifinterface.media.ExifInterface
 import com.example.audio.RecordingForegroundService
 import com.example.data.local.RambleNoteEntity
 import com.example.data.local.TaskPriority
@@ -50,10 +53,10 @@ object NotePdfExporter {
 
     fun writeNotePdfToUri(context: Context, uri: Uri, note: RambleNoteEntity): Boolean {
         val document = PdfDocument()
+        val writer = PaginatedPdfWriter(document)
         try {
-            val writer = PaginatedPdfWriter(document)
             writer.renderNote(note)
-            context.contentResolver.openOutputStream(uri)?.use { out ->
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 document.writeTo(out)
                 out.flush()
             } ?: return false
@@ -61,6 +64,10 @@ object NotePdfExporter {
         } catch (_: Exception) {
             return false
         } finally {
+            try {
+                writer.closeOpenPageSafely()
+            } catch (_: Exception) {
+            }
             document.close()
         }
     }
@@ -194,7 +201,8 @@ object NotePdfExporter {
             if (tasks.isNotEmpty()) {
                 val checked = note.parseCheckedIndices()
                 val taskMeta = note.parseTaskMetaMap()
-                drawSectionHeading("ACTION ITEMS (${checked.size}/${tasks.size} DONE)")
+                val validCheckedCount = checked.count { it in tasks.indices }
+                drawSectionHeading("ACTION ITEMS ($validCheckedCount/${tasks.size} DONE)")
                 tasks.forEachIndexed { index, task ->
                     val mark = if (index in checked) "[✓]" else "[  ]"
                     val meta = taskMeta[index]
@@ -221,7 +229,8 @@ object NotePdfExporter {
             // Ready actions (Calendar / Email / Social)
             val cal = note.parseCalendarAction()
             val email = note.parseEmailAction()
-            if (cal != null || email != null) {
+            val socialPost = note.socialPost?.trim().takeIf { !it.isNullOrBlank() }
+            if (cal != null || email != null || socialPost != null) {
                 drawSectionHeading("READY ACTIONS")
                 if (cal != null) {
                     val timing = listOf(cal.dateHint, cal.timeHint).filter { it.isNotBlank() }.joinToString(" at ")
@@ -240,6 +249,10 @@ object NotePdfExporter {
                         if (email.body.isNotBlank()) append("\n${email.body}")
                     }
                     drawWrappedText(line, bodyPaint, indentX = 4f, lineSpacingMultiplier = 1.3f)
+                    cursorY += 6f
+                }
+                if (socialPost != null) {
+                    drawWrappedText("Social Post:\n$socialPost", bodyPaint, indentX = 4f, lineSpacingMultiplier = 1.3f)
                     cursorY += 6f
                 }
                 cursorY += 8f
@@ -265,16 +278,60 @@ object NotePdfExporter {
             finishCurrentPage()
         }
 
+        fun closeOpenPageSafely() {
+            val page = currentPage ?: return
+            currentPage = null
+            document.finishPage(page)
+        }
+
+        private fun decodeSampledRotatedBitmap(photoFile: File): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(photoFile.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (maxDim / sampleSize > 1200) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(photoFile.absolutePath, decodeOpts) ?: return null
+            val rotationDegrees = try {
+                when (
+                    ExifInterface(photoFile.absolutePath).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                ) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (_: Exception) {
+                0f
+            }
+            if (rotationDegrees == 0f) return decoded
+            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            return try {
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (rotated !== decoded) decoded.recycle()
+                rotated
+            } catch (_: Exception) {
+                decoded
+            }
+        }
+
         private fun drawPhotoSection(photoFile: File) {
-            val bitmap = BitmapFactory.decodeFile(photoFile.absolutePath) ?: return
+            val bitmap = decodeSampledRotatedBitmap(photoFile) ?: return
             try {
-                val maxW = CONTENT_WIDTH.toFloat()
+                if (bitmap.width <= 0 || bitmap.height <= 0) return
+                val maxW = CONTENT_WIDTH.toFloat() - 8f
                 val maxH = 260f
                 val scale = minOf(maxW / bitmap.width.toFloat(), maxH / bitmap.height.toFloat(), 1f)
                 val drawW = bitmap.width * scale
                 val drawH = bitmap.height * scale
 
-                ensureSpace(drawH + 34f)
+                ensureSpace(drawH + 56f)
                 drawSectionHeading("ATTACHED PHOTO")
                 val bgRect = RectF(MARGIN_X, cursorY, MARGIN_X + drawW + 8f, cursorY + drawH + 8f)
                 canvas.drawRoundRect(bgRect, 6f, 6f, cardBgPaint)

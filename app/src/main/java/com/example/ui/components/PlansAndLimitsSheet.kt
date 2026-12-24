@@ -5,31 +5,35 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderCopy
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -46,16 +50,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiModelConfig
 import com.example.data.AudioStorageSummary
@@ -73,6 +81,7 @@ import com.example.data.local.AppThemeMode
 import com.example.data.local.AudioRetentionPolicy
 import com.example.data.local.QuotaState
 import com.example.data.local.TextSizeScale
+import com.example.security.BiometricLockHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,31 +117,122 @@ fun PlansAndLimitsSheet(
     valueReceiptTasksCount: Int = 0,
     valueReceiptMinutes: Int = 0
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var apiKeyInput by remember { mutableStateOf("") }
-    var glossaryInput by remember(quotaState.customGlossary) { mutableStateOf(quotaState.customGlossary) }
-    var showPurgeConfirm by remember { mutableStateOf(false) }
-    var showAdvancedOptions by remember { mutableStateOf(false) }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        PlansAndLimitsSheetContent(
+            quotaState = quotaState,
+            storageSummary = storageSummary,
+            onDismiss = onDismiss,
+            onAddQuickSettingsTile = onAddQuickSettingsTile,
+            onImportAudioFile = onImportAudioFile,
+            onSelectThemeMode = onSelectThemeMode,
+            onSelectTextSizeScale = onSelectTextSizeScale,
+            onToggleAutoFiling = onToggleAutoFiling,
+            onReplayWelcomeTour = onReplayWelcomeTour,
+            onToggleBiometricLock = onToggleBiometricLock,
+            onSelectAudioRetentionDays = onSelectAudioRetentionDays,
+            onSelectOutputLanguage = onSelectOutputLanguage,
+            onSaveCustomGlossary = onSaveCustomGlossary,
+            onToggleDailyReminder = onToggleDailyReminder,
+            onSelectReminderTime = onSelectReminderTime,
+            onSendTestReminder = onSendTestReminder,
+            onExportMarkdownVault = onExportMarkdownVault,
+            onExportJsonBackup = onExportJsonBackup,
+            onRestoreJsonBackup = onRestoreJsonBackup,
+            onPurgeAllRawAudio = onPurgeAllRawAudio,
+            onToggleSimulateExceeded = onToggleSimulateExceeded,
+            onShareReferralForCredits = onShareReferralForCredits,
+            onSaveByokKey = onSaveByokKey,
+            onToggleByokEnabled = onToggleByokEnabled,
+            onClearByokKey = onClearByokKey,
+            onToggleEcoLiteMode = onToggleEcoLiteMode,
+            onClaimGraceCredits = onClaimGraceCredits,
+            valueReceiptNotesCount = valueReceiptNotesCount,
+            valueReceiptTasksCount = valueReceiptTasksCount,
+            valueReceiptMinutes = valueReceiptMinutes
+        )
+    }
+}
+
+@Composable
+fun PlansAndLimitsSheetContent(
+    quotaState: QuotaState,
+    storageSummary: AudioStorageSummary,
+    onDismiss: () -> Unit,
+    onAddQuickSettingsTile: () -> Unit,
+    onImportAudioFile: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectTextSizeScale: (TextSizeScale) -> Unit = {},
+    onToggleAutoFiling: (Boolean) -> Unit = {},
+    onReplayWelcomeTour: () -> Unit = {},
+    onToggleBiometricLock: (Boolean) -> Unit,
+    onSelectAudioRetentionDays: (Int) -> Unit,
+    onSelectOutputLanguage: (String) -> Unit,
+    onSaveCustomGlossary: (String) -> Unit,
+    onToggleDailyReminder: (Boolean) -> Unit,
+    onSelectReminderTime: (Int, Int) -> Unit,
+    onSendTestReminder: () -> Unit,
+    onExportMarkdownVault: () -> Unit,
+    onExportJsonBackup: () -> Unit,
+    onRestoreJsonBackup: () -> Unit,
+    onPurgeAllRawAudio: () -> Unit,
+    onToggleSimulateExceeded: (Boolean) -> Unit,
+    onShareReferralForCredits: () -> Unit,
+    onSaveByokKey: (String) -> Unit,
+    onToggleByokEnabled: (Boolean) -> Unit,
+    onClearByokKey: () -> Unit,
+    onToggleEcoLiteMode: (Boolean) -> Unit = {},
+    onClaimGraceCredits: () -> Unit = {},
+    valueReceiptNotesCount: Int = 0,
+    valueReceiptTasksCount: Int = 0,
+    valueReceiptMinutes: Int = 0,
+    initialExpandAdvanced: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val apiKeyState = rememberTextFieldState()
+    var glossaryInput by remember(quotaState.customGlossary) { mutableStateOf(quotaState.customGlossary) }
+    var showPurgeConfirm by remember { mutableStateOf(false) }
+    var showAdvancedOptions by remember { mutableStateOf(initialExpandAdvanced) }
+    val biometricSupported = BiometricLockHelper.isSupportedOnApiLevel
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = "Settings & Usage",
                 style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("close_plans_sheet_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close settings",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
             // Monthly Quota Meter + Personal Value Receipt + Eco Lite / Grace Recovery
             Surface(
@@ -184,7 +284,9 @@ fun PlansAndLimitsSheet(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    val progress = (quotaState.effectiveFreeRemaining.toFloat() / quotaState.monthlyFreeLimit.toFloat())
+                    val totalBudget = (quotaState.monthlyFreeLimit + quotaState.bonusGraceCredits + quotaState.bonusPackCredits)
+                        .coerceAtLeast(1)
+                    val progress = (quotaState.totalRemainingCredits.toFloat() / totalBudget.toFloat())
                         .coerceIn(0f, 1f)
                     LinearProgressIndicator(
                         progress = { if (quotaState.byokActive) 1f else progress },
@@ -226,12 +328,11 @@ fun PlansAndLimitsSheet(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
@@ -249,7 +350,7 @@ fun PlansAndLimitsSheet(
                                 }
                                 Text(
                                     text = "$valueReceiptNotesCount notes · $valueReceiptTasksCount tasks · $valueReceiptMinutes min",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -398,19 +499,48 @@ fun PlansAndLimitsSheet(
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = quotaState.themeMode == mode,
-                                onClick = { onSelectThemeMode(mode) },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.testTag("theme_mode_${mode.key}")
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            AppThemeMode.entries.forEach { mode ->
+                                val selected = quotaState.themeMode == mode
+                                val shortLabel = when (mode) {
+                                    AppThemeMode.SYSTEM -> "System"
+                                    AppThemeMode.LIGHT -> "Light"
+                                    AppThemeMode.DARK -> "Dark"
+                                }
+                                Surface(
+                                    onClick = { onSelectThemeMode(mode) },
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                    shadowElevation = if (selected) 2.dp else 0.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_mode_${mode.key}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = shortLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -430,11 +560,10 @@ fun PlansAndLimitsSheet(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         TextSizeScale.entries.forEach { size ->
                             FilterChip(
@@ -502,7 +631,7 @@ fun PlansAndLimitsSheet(
                             .testTag("replay_welcome_tour_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.HelpOutline,
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -541,7 +670,11 @@ fun PlansAndLimitsSheet(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Ask for fingerprint, face, or PIN when opening Ramble",
+                                    text = if (biometricSupported) {
+                                        "Ask for fingerprint, face, or PIN when opening Ramble"
+                                    } else {
+                                        "Requires Android 10 (API 29) or higher"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -550,6 +683,7 @@ fun PlansAndLimitsSheet(
                         Switch(
                             checked = quotaState.biometricLockEnabled,
                             onCheckedChange = onToggleBiometricLock,
+                            enabled = biometricSupported || quotaState.biometricLockEnabled,
                             modifier = Modifier.testTag("biometric_lock_switch")
                         )
                     }
@@ -1057,13 +1191,10 @@ fun PlansAndLimitsSheet(
                                     }
                                 }
                             } else {
-                                OutlinedTextField(
-                                    value = apiKeyInput,
-                                    onValueChange = { apiKeyInput = it },
+                                OutlinedSecureTextField(
+                                    state = apiKeyState,
                                     label = { Text("API Key") },
                                     placeholder = { Text("AIza…") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("byok_key_input")
@@ -1071,12 +1202,13 @@ fun PlansAndLimitsSheet(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        if (apiKeyInput.isNotBlank()) {
-                                            onSaveByokKey(apiKeyInput)
-                                            apiKeyInput = ""
+                                        val keyText = apiKeyState.text.toString()
+                                        if (keyText.isNotBlank()) {
+                                            onSaveByokKey(keyText)
+                                            apiKeyState.clearText()
                                         }
                                     },
-                                    enabled = apiKeyInput.isNotBlank(),
+                                    enabled = apiKeyState.text.isNotBlank(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("save_byok_button")
@@ -1157,7 +1289,6 @@ fun PlansAndLimitsSheet(
                 }
             }
         }
-    }
 
     if (showPurgeConfirm) {
         AlertDialog(

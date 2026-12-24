@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">अक्षर आकार</string>
     <string name="onboarding_autofiling_title">ऑटो-फ़ाइलिंग</string>
     <string name="onboarding_autofiling_sub">नोट्स को कार्य, निजी या विचार में बांटें।</string>
-    <string name="onboarding_starter_title">सैंपल नोट जोड़ें</string>
-    <string name="onboarding_starter_sub">चेकलिस्ट और बोलकर सुनना तुरंत आज़माएं।</string>
     <string name="typed_dialog_title">नोट लिखें या पेस्ट करें</string>
     <string name="typed_dialog_body">शांत कमरों के लिए बढ़िया। कच्चे टेक्स्ट को साफ नोट्स व कार्य में बदलता है।</string>
     <string name="typed_dialog_hint">जैसे: कल 2 बजे अलेक्स से मिलना, सारा को ईमेल करना, कॉफ़ी लाना…</string>

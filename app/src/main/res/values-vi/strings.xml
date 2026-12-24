@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Cỡ chữ</string>
     <string name="onboarding_autofiling_title">Tự phân loại</string>
     <string name="onboarding_autofiling_sub">Xếp ghi chú vào Công việc, Cá nhân hoặc Ý tưởng.</string>
-    <string name="onboarding_starter_title">Thêm ghi chú mẫu</string>
-    <string name="onboarding_starter_sub">Dùng thử danh sách việc và đọc to ngay.</string>
     <string name="typed_dialog_title">Nhập hoặc dán ghi chú</string>
     <string name="typed_dialog_body">Tiện ở nơi yên tĩnh. Biến văn bản nháp thành ghi chú và việc gọn gàng.</string>
     <string name="typed_dialog_hint">vd: Gặp Minh lúc 2h chiều mai, gửi báo cáo cho Lan, mua cà phê…</string>

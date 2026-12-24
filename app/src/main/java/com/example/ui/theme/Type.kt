@@ -1,31 +1,56 @@
 package com.example.ui.theme
 
+import android.os.Build
+import androidx.annotation.FontRes
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val FrauncesFontFamily = FontFamily(
-    Font(R.font.fraunces, FontWeight.Normal),
-    Font(R.font.fraunces, FontWeight.Medium),
-    Font(R.font.fraunces, FontWeight.SemiBold),
-    Font(R.font.fraunces, FontWeight.Bold)
+@OptIn(ExperimentalTextApi::class)
+private fun variableFontFamily(
+    @FontRes resId: Int,
+    weights: List<FontWeight>,
+    extraAxes: (FontWeight) -> List<FontVariation.Setting> = { emptyList() }
+): FontFamily {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        FontFamily(
+            weights.map { weight ->
+                Font(
+                    resId = resId,
+                    weight = weight,
+                    variationSettings = FontVariation.Settings(
+                        *buildList {
+                            add(FontVariation.weight(weight.weight))
+                            addAll(extraAxes(weight))
+                        }.toTypedArray()
+                    )
+                )
+            }
+        )
+    } else {
+        FontFamily(Font(resId = resId, weight = FontWeight.Normal))
+    }
+}
+
+val FrauncesFontFamily = variableFontFamily(
+    resId = R.font.fraunces,
+    weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
 )
 
-val PlusJakartaSansFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+val PlusJakartaSansFontFamily = variableFontFamily(
+    resId = R.font.plus_jakarta_sans,
+    weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
 )
 
-val JetBrainsMonoFontFamily = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono, FontWeight.Medium),
-    Font(R.font.jetbrains_mono, FontWeight.SemiBold)
+val JetBrainsMonoFontFamily = variableFontFamily(
+    resId = R.font.jetbrains_mono,
+    weights = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold)
 )
 
 val RambleTypography = Typography(
@@ -35,6 +60,20 @@ val RambleTypography = Typography(
         fontSize = 36.sp,
         lineHeight = 42.sp,
         letterSpacing = (-0.5).sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = FrauncesFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.4).sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = FrauncesFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.25).sp
     ),
     headlineLarge = TextStyle(
         fontFamily = FrauncesFontFamily,
@@ -48,6 +87,12 @@ val RambleTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp,
         lineHeight = 28.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = FrauncesFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp
     ),
     titleLarge = TextStyle(
         fontFamily = FrauncesFontFamily,

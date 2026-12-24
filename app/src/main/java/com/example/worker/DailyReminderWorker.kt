@@ -18,8 +18,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.QuotaPreferences
 import com.example.data.local.RambleDatabase
-import kotlinx.coroutines.flow.first
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -29,8 +29,10 @@ class DailyReminderWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val posted = postReminderNotification(applicationContext, forceWhenEmpty = false)
-        return if (posted) Result.success() else Result.success()
+        val quota = QuotaPreferences(applicationContext).currentState()
+        if (!quota.dailyReminderEnabled) return Result.success()
+        postReminderNotification(applicationContext, forceWhenEmpty = false)
+        return Result.success()
     }
 
     companion object {
@@ -60,7 +62,7 @@ class DailyReminderWorker(
 
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
                 request
             )
         }
@@ -81,14 +83,18 @@ class DailyReminderWorker(
             ) {
                 return false
             }
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                return false
+            }
 
             ensureChannel(context)
+            val isLocked = runCatching {
+                QuotaPreferences(context).currentState().biometricLockEnabled
+            }.getOrDefault(false)
 
             val notes = RambleDatabase.getInstance(context)
                 .rambleNoteDao()
-                .observeAllNotes()
-                .first()
-                .filter { !it.isArchived && !it.isTrashed }
+                .getActiveNotesOnce()
 
             val openTasks = notes.flatMap { note ->
                 val checked = note.parseCheckedIndices()
@@ -119,6 +125,8 @@ class DailyReminderWorker(
             }
 
             val body = when {
+                isLocked ->
+                    "Unlock Ramble to review your open tasks and Daily Digest."
                 openTasks.isNotEmpty() -> {
                     val preview = openTasks.take(2).joinToString(" • ")
                     "Next up: $preview. Tap to review your Tasks & Daily Digest."
@@ -151,6 +159,9 @@ class DailyReminderWorker(
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setVisibility(
+                    if (isLocked) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+                )
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()

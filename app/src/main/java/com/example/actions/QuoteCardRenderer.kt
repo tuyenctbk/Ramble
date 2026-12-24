@@ -15,7 +15,10 @@ import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.local.RambleNoteEntity
 import java.io.File
 import java.io.FileOutputStream
@@ -235,34 +238,47 @@ object QuoteCardRenderer {
         }
         canvas.drawText("“", contentLeft - 14f * scale, frameRect.top + 286f * scale, quoteMarkPaint)
 
-        // 5. Quote body text (dynamically sized for length)
+        // 5. Quote body text (auto-shrunk so it never collides with footer)
         val cleanQuote = quoteText.trim().ifBlank { title.trim().ifBlank { "Captured with Ramble" } }
-        val baseQuoteSize = when {
+        var quoteSize = when {
             cleanQuote.length <= 95 -> 60f
             cleanQuote.length <= 170 -> 50f
             cleanQuote.length <= 240 -> 42f
             else -> 36f
         }
+        val quoteTopY = frameRect.top + 290f * scale
+        val footerAreaTop = frameRect.bottom - 310f * scale
+        val maxQuoteHeight = (footerAreaTop - quoteTopY - 28f * scale).coerceAtLeast(120f * scale)
         val quotePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = palette.quoteColor
-            textSize = baseQuoteSize * scale
+            textSize = quoteSize * scale
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         }
-        val quoteLayout = StaticLayout.Builder
+        var quoteLayout = StaticLayout.Builder
             .obtain(cleanQuote, 0, cleanQuote.length, quotePaint, contentWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(14f * scale, 1.15f)
             .setMaxLines(9)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .build()
+        while (quoteLayout.height > maxQuoteHeight && quoteSize > 26f) {
+            quoteSize -= 3f
+            quotePaint.textSize = quoteSize * scale
+            quoteLayout = StaticLayout.Builder
+                .obtain(cleanQuote, 0, cleanQuote.length, quotePaint, contentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(10f * scale, 1.12f)
+                .setMaxLines(10)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+        }
 
-        val quoteTopY = frameRect.top + 290f * scale
         canvas.save()
         canvas.translate(contentLeft, quoteTopY)
         quoteLayout.draw(canvas)
         canvas.restore()
 
         // 6. Divider + Note Title + Tags near bottom
-        val footerAreaTop = frameRect.bottom - 310f * scale
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = palette.cardBorder
@@ -286,6 +302,7 @@ object QuoteCardRenderer {
             .obtain(cleanTitle, 0, cleanTitle.length, titlePaint, contentWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .build()
 
         canvas.save()
@@ -354,42 +371,49 @@ object QuoteCardRenderer {
         return bitmap
     }
 
-    fun shareQuoteCardImage(context: Context, bitmap: Bitmap, title: String): Boolean {
-        return try {
-            val cacheFolder = File(context.cacheDir, "quote_cards").apply { mkdirs() }
-            // Prune older temp quote cards so cache stays tidy
-            cacheFolder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach {
-                runCatching { it.delete() }
-            }
-            val outFile = File(cacheFolder, "ramble_quote_${System.currentTimeMillis()}.png")
-            FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            }
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                outFile
-            )
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Ramble Quote Card" })
-                clipData = ClipData.newRawUri("Ramble Quote Card", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(shareIntent, "Share Quote Card").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
-            true
-        } catch (_: Exception) {
-            false
+    suspend fun shareQuoteCardImage(context: Context, bitmap: Bitmap, title: String): Boolean {
+        val uri = withContext(Dispatchers.IO) {
+            runCatching {
+                val cacheFolder = File(context.cacheDir, "quote_cards").apply { mkdirs() }
+                // Prune older temp quote cards so cache stays tidy
+                cacheFolder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach {
+                    try { it.delete() } catch (_: Exception) { }
+                }
+                val outFile = File(cacheFolder, "ramble_quote_${System.currentTimeMillis()}.png")
+                FileOutputStream(outFile).use { stream ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                }
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    outFile
+                )
+            }.getOrNull()
+        } ?: return false
+
+        return withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Ramble Quote Card" })
+                    clipData = ClipData.newRawUri("Ramble Quote Card", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Share Quote Card").apply {
+                    if (context !is android.app.Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(chooser)
+                true
+            }.getOrDefault(false)
         }
     }
 
     fun writeQuoteCardPngToUri(context: Context, uri: Uri, bitmap: Bitmap): Boolean {
         return try {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
+            context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
             } ?: false
         } catch (_: Exception) {

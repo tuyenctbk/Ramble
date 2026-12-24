@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">حجم الخط</string>
     <string name="onboarding_autofiling_title">تصنيف تلقائي</string>
     <string name="onboarding_autofiling_sub">فرز الملاحظات في عمل أو شخصي أو أفكار.</string>
-    <string name="onboarding_starter_title">إضافة ملاحظة تجريبية</string>
-    <string name="onboarding_starter_sub">جرّب القوائم والقراءة الصوتية فوراً.</string>
     <string name="typed_dialog_title">اكتب أو الصق ملاحظة</string>
     <string name="typed_dialog_body">مثالي للأماكن الهادئة. يحوّل النص العشوائي لملاحظات ومهام واضحة.</string>
     <string name="typed_dialog_hint">مثال: لقاء أحمد غداً 2 مساءً، مراسلة سارة، شراء قهوة…</string>

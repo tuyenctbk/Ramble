@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Taille du texte</string>
     <string name="onboarding_autofiling_title">Classement auto</string>
     <string name="onboarding_autofiling_sub">Trie les notes en Travail, Perso ou Idées.</string>
-    <string name="onboarding_starter_title">Ajouter une note d\'essai</string>
-    <string name="onboarding_starter_sub">Testez les listes et la lecture audio aussitôt.</string>
     <string name="typed_dialog_title">Écrire ou coller</string>
     <string name="typed_dialog_body">Idéal au calme. Transforme un brouillon en notes et tâches claires.</string>
     <string name="typed_dialog_hint">ex. RDV avec Alex demain à 14h, envoyer le doc, acheter du café…</string>

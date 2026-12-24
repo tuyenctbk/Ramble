@@ -10,6 +10,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
+import android.util.Patterns
 import com.example.R
 import com.example.data.local.CalendarActionPayload
 import com.example.data.local.EmailActionPayload
@@ -19,6 +20,8 @@ import java.util.Calendar
 import java.util.Locale
 
 object AndroidActionLauncher {
+
+    private val ISO_DATE_REGEX = Regex("""\b(\d{4})-(\d{2})-(\d{2})\b""")
 
     fun copyToClipboard(context: Context, label: String, text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -49,7 +52,7 @@ object AndroidActionLauncher {
         }
     }.trim()
 
-    fun shareOpenTasksMarkdown(context: Context, groupedTasks: List<Pair<String, String>>) {
+    fun shareOpenTasksMarkdown(context: Context, groupedTasks: List<Pair<String, String>>): Boolean {
         val markdown = buildString {
             appendLine("# Ramble Action Inbox")
             appendLine()
@@ -62,7 +65,7 @@ object AndroidActionLauncher {
             putExtra(Intent.EXTRA_SUBJECT, "Ramble Action Inbox")
             putExtra(Intent.EXTRA_TEXT, markdown)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Open Tasks"))
+        return startChooserSafely(context, intent, "Share Open Tasks")
     }
 
     fun buildFullVaultMarkdown(notes: List<RambleNoteEntity>): String = buildString {
@@ -80,7 +83,7 @@ object AndroidActionLauncher {
     fun writeVaultToUri(context: Context, uri: Uri, notes: List<RambleNoteEntity>): Boolean {
         return runCatching {
             val content = buildFullVaultMarkdown(notes)
-            context.contentResolver.openOutputStream(uri)?.use { out ->
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(content.toByteArray(Charsets.UTF_8))
                 out.flush()
             } != null
@@ -93,23 +96,26 @@ object AndroidActionLauncher {
             if (statusBarManager != null) {
                 val component = ComponentName(context, RambleQuickSettingsTileService::class.java)
                 val icon = Icon.createWithResource(context, R.drawable.ic_widget_mic)
-                statusBarManager.requestAddTileService(
-                    component,
-                    context.getString(R.string.qs_tile_label),
-                    icon,
-                    context.mainExecutor
-                ) { resultCode ->
-                    val message = when (resultCode) {
-                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                            "Quick Ramble tile added to your Quick Settings shade!"
-                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                            "Quick Ramble tile is already in your Quick Settings shade."
-                        else ->
-                            "Swipe down twice from the top of your screen and tap Edit to pin Quick Ramble."
+                val requested = runCatching {
+                    statusBarManager.requestAddTileService(
+                        component,
+                        context.getString(R.string.qs_tile_label),
+                        icon,
+                        context.mainExecutor
+                    ) { resultCode ->
+                        val message = when (resultCode) {
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                                "Quick Ramble tile added to your Quick Settings shade!"
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                                "Quick Ramble tile is already in your Quick Settings shade."
+                            else ->
+                                "Swipe down twice from the top of your screen and tap Edit to pin Quick Ramble."
+                        }
+                        onResult(message)
                     }
-                    onResult(message)
-                }
-                return
+                    true
+                }.getOrDefault(false)
+                if (requested) return
             }
         }
         onResult("Swipe down twice from the top bar, tap Edit, and drag \"Quick Ramble\" into your Quick Settings tiles.")
@@ -118,39 +124,39 @@ object AndroidActionLauncher {
     fun buildExternalAiPrompt(note: RambleNoteEntity): String {
         val source = note.rawTranscript.ifBlank { note.formattedBody }
         return """
-            Clean up this messy voice ramble into ${note.mode.label.lowercase()}, clear bullet points, concrete action items, and any calendar event or email draft mentioned:
+            Clean up this messy voice ramble into ${note.modeDisplayLabel.lowercase(Locale.US)}, clear bullet points, concrete action items, and any calendar event or email draft mentioned:
 
             "$source"
         """.trimIndent()
     }
 
-    fun shareMarkdown(context: Context, note: RambleNoteEntity) {
+    fun shareMarkdown(context: Context, note: RambleNoteEntity): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, note.title)
             putExtra(Intent.EXTRA_TEXT, buildMarkdownExport(note))
         }
-        context.startActivity(Intent.createChooser(intent, "Share Markdown"))
+        return startChooserSafely(context, intent, "Share Markdown")
     }
 
-    fun shareExternalAiEscapeHatch(context: Context, note: RambleNoteEntity) {
+    fun shareExternalAiEscapeHatch(context: Context, note: RambleNoteEntity): Boolean {
         val prompt = buildExternalAiPrompt(note)
         copyToClipboard(context, "Ramble AI Prompt", prompt)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, prompt)
         }
-        context.startActivity(Intent.createChooser(intent, "Send Prompt to Gemini, ChatGPT, or Notes"))
+        return startChooserSafely(context, intent, "Send Prompt to Gemini, ChatGPT, or Notes")
     }
 
-    fun shareReferralInvite(context: Context) {
+    fun shareReferralInvite(context: Context): Boolean {
         val pkg = context.packageName
         val shareText = "I'm using Ramble to turn voice notes into clean bullets, tasks, and email drafts in one tap: https://play.google.com/store/apps/details?id=$pkg"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
-        context.startActivity(Intent.createChooser(intent, context.getString(R.string.suggest_share_cta)))
+        return startChooserSafely(context, intent, context.getString(R.string.suggest_share_cta))
     }
 
     fun launchPlayStoreListing(context: Context): Boolean {
@@ -194,9 +200,12 @@ object AndroidActionLauncher {
     }
 
     fun launchEmailDraft(context: Context, payload: EmailActionPayload): Boolean {
-        val mailUri = Uri.parse("mailto:${Uri.encode(payload.recipient)}")
+        val recipient = payload.recipient.trim()
         val intent = Intent(Intent.ACTION_SENDTO).apply {
-            data = mailUri
+            data = Uri.parse("mailto:")
+            if (recipient.isNotBlank() && Patterns.EMAIL_ADDRESS.matcher(recipient).matches()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipient))
+            }
             putExtra(Intent.EXTRA_SUBJECT, payload.subject)
             putExtra(Intent.EXTRA_TEXT, payload.body)
         }
@@ -206,43 +215,104 @@ object AndroidActionLauncher {
         }.getOrDefault(false)
     }
 
-    private fun resolveStartTimeMillis(dateHint: String, timeHint: String): Long {
-        val cal = Calendar.getInstance()
-        val lowerDate = dateHint.lowercase(Locale.US)
+    internal fun resolveStartTimeMillis(
+        dateHint: String,
+        timeHint: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val lowerDate = dateHint.lowercase(Locale.US).trim()
+        val lowerTime = timeHint.lowercase(Locale.US).trim()
+        val isoMatch = ISO_DATE_REGEX.find(lowerDate)
+        var explicitDate = false
+        var explicitToday = false
+
         when {
-            "tomorrow" in lowerDate -> cal.add(Calendar.DAY_OF_YEAR, 1)
-            "next week" in lowerDate -> cal.add(Calendar.DAY_OF_YEAR, 7)
-            "monday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.MONDAY)
-            "tuesday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.TUESDAY)
-            "wednesday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.WEDNESDAY)
-            "thursday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.THURSDAY)
-            "friday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.FRIDAY)
-            "saturday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.SATURDAY)
-            "sunday" in lowerDate -> advanceToDayOfWeek(cal, Calendar.SUNDAY)
+            isoMatch != null -> {
+                val year = isoMatch.groupValues[1].toIntOrNull()
+                val month = isoMatch.groupValues[2].toIntOrNull()
+                val day = isoMatch.groupValues[3].toIntOrNull()
+                if (year != null && month != null && day != null) {
+                    cal.set(Calendar.YEAR, year)
+                    cal.set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
+                    cal.set(Calendar.DAY_OF_MONTH, day.coerceIn(1, 31))
+                    explicitDate = true
+                }
+            }
+            "tomorrow" in lowerDate -> {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                explicitDate = true
+            }
+            "next week" in lowerDate -> {
+                cal.add(Calendar.DAY_OF_YEAR, 7)
+                explicitDate = true
+            }
+            "today" in lowerDate || "tonight" in lowerDate -> {
+                explicitToday = true
+            }
+            "monday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.MONDAY); explicitDate = true }
+            "tuesday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.TUESDAY); explicitDate = true }
+            "wednesday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.WEDNESDAY); explicitDate = true }
+            "thursday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.THURSDAY); explicitDate = true }
+            "friday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.FRIDAY); explicitDate = true }
+            "saturday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.SATURDAY); explicitDate = true }
+            "sunday" in lowerDate -> { advanceToDayOfWeek(cal, Calendar.SUNDAY); explicitDate = true }
             else -> {
-                // Default to next full hour today
                 cal.add(Calendar.HOUR_OF_DAY, 1)
                 cal.set(Calendar.MINUTE, 0)
             }
         }
 
         val timeRegex = Regex("""(?i)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""")
-        val match = timeRegex.find(timeHint)
-        if (match != null) {
-            var hour = match.groupValues[1].toIntOrNull() ?: 10
-            val minute = match.groupValues[2].toIntOrNull() ?: 0
-            val amPm = match.groupValues[3].lowercase(Locale.US)
-            if (amPm == "pm" && hour in 1..11) hour += 12
-            if (amPm == "am" && hour == 12) hour = 0
-            cal.set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
-            cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
-        } else if ("noon" in timeHint.lowercase(Locale.US)) {
-            cal.set(Calendar.HOUR_OF_DAY, 12)
-            cal.set(Calendar.MINUTE, 0)
+        val match = timeRegex.find(lowerTime)
+        when {
+            "midnight" in lowerTime -> {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+            }
+            "noon" in lowerTime -> {
+                cal.set(Calendar.HOUR_OF_DAY, 12)
+                cal.set(Calendar.MINUTE, 0)
+            }
+            match != null -> {
+                var hour = match.groupValues[1].toIntOrNull() ?: 9
+                val minute = match.groupValues[2].toIntOrNull() ?: 0
+                val amPm = match.groupValues[3].lowercase(Locale.US)
+                if (amPm == "pm" && hour in 1..11) hour += 12
+                if (amPm == "am" && hour == 12) hour = 0
+                cal.set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+                cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            }
+            explicitDate -> {
+                cal.set(Calendar.HOUR_OF_DAY, 9)
+                cal.set(Calendar.MINUTE, 0)
+            }
+            explicitToday -> {
+                if ("tonight" in lowerDate) {
+                    cal.set(Calendar.HOUR_OF_DAY, 19)
+                    cal.set(Calendar.MINUTE, 0)
+                } else {
+                    cal.add(Calendar.HOUR_OF_DAY, 1)
+                    cal.set(Calendar.MINUTE, 0)
+                }
+            }
         }
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
+    }
+
+    private fun startChooserSafely(context: Context, intent: Intent, title: String): Boolean {
+        val chooser = Intent.createChooser(intent, title).apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return runCatching {
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
     }
 
     private fun advanceToDayOfWeek(cal: Calendar, targetDay: Int) {

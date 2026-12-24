@@ -10,6 +10,19 @@ import androidx.core.content.ContextCompat
 
 object BiometricLockHelper {
 
+    val isSupportedOnApiLevel: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    private var activeCancellationSignal: CancellationSignal? = null
+
+    fun cancelPending() {
+        try {
+            activeCancellationSignal?.cancel()
+        } catch (_: Exception) {
+        }
+        activeCancellationSignal = null
+    }
+
     fun isDeviceAuthenticationAvailable(context: Context): Boolean {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -27,20 +40,30 @@ object BiometricLockHelper {
         context: Context,
         title: String = "Unlock Ramble",
         subtitle: String = "Verify your identity to access your private voice notes",
+        allowBypassWhenNoLock: Boolean = false,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            onError("Biometric prompt requires Android 10 or higher.")
+        if (!isSupportedOnApiLevel) {
+            if (allowBypassWhenNoLock) {
+                onSuccess()
+            } else {
+                onError("Biometric prompt requires Android 10 or higher.")
+            }
             return
         }
 
         if (!isDeviceAuthenticationAvailable(context)) {
-            onError("Set up a fingerprint, face unlock, or screen lock PIN in Android Settings first.")
+            if (allowBypassWhenNoLock) {
+                onSuccess()
+            } else {
+                onError("Set up a fingerprint, face unlock, or screen lock PIN in Android Settings first.")
+            }
             return
         }
 
-        runCatching {
+        cancelPending()
+        val result = runCatching {
             val builder = BiometricPrompt.Builder(context)
                 .setTitle(title)
                 .setSubtitle(subtitle)
@@ -57,6 +80,7 @@ object BiometricLockHelper {
 
             val prompt = builder.build()
             val cancellationSignal = CancellationSignal()
+            activeCancellationSignal = cancellationSignal
             val executor = ContextCompat.getMainExecutor(context)
 
             prompt.authenticate(
@@ -64,11 +88,19 @@ object BiometricLockHelper {
                 executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        if (activeCancellationSignal === cancellationSignal) {
+                            activeCancellationSignal = null
+                        }
                         onSuccess()
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                        onError(errString?.toString()?.takeIf { it.isNotBlank() } ?: "Authentication cancelled")
+                        if (activeCancellationSignal === cancellationSignal) {
+                            activeCancellationSignal = null
+                        }
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                            onError(errString?.toString()?.takeIf { it.isNotBlank() } ?: "Authentication cancelled")
+                        }
                     }
 
                     override fun onAuthenticationFailed() {
@@ -76,7 +108,9 @@ object BiometricLockHelper {
                     }
                 }
             )
-        }.onFailure { err ->
+        }
+        result.onFailure { err ->
+            activeCancellationSignal = null
             onError(err.localizedMessage ?: "Biometric prompt unavailable on this device.")
         }
     }

@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Tekstgrootte</string>
     <string name="onboarding_autofiling_title">Auto-indeling</string>
     <string name="onboarding_autofiling_sub">Sorteer in Werk, Privé of Ideeën.</string>
-    <string name="onboarding_starter_title">Voorbeeldnotitie toevoegen</string>
-    <string name="onboarding_starter_sub">Probeer checklists en voorlezen direct uit.</string>
     <string name="typed_dialog_title">Typ of plak notitie</string>
     <string name="typed_dialog_body">Handig in stille ruimtes. Maakt van ruwe tekst nette notities en taken.</string>
     <string name="typed_dialog_hint">bijv. Morgen 14:00 Alex ontmoeten, Sarah mailen, koffie halen…</string>

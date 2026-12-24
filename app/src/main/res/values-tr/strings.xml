@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Yazı boyutu</string>
     <string name="onboarding_autofiling_title">Otomatik dosya</string>
     <string name="onboarding_autofiling_sub">Notları İş, Kişisel veya Fikirler\'e ayırır.</string>
-    <string name="onboarding_starter_title">Örnek not ekle</string>
-    <string name="onboarding_starter_sub">Listeleri ve sesli okumayı hemen dene.</string>
     <string name="typed_dialog_title">Not yaz veya yapıştır</string>
     <string name="typed_dialog_body">Sessiz ortamlar için ideal. Karışık metni temiz not ve görevlere çevirir.</string>
     <string name="typed_dialog_hint">örn. Yarın 14\'te Alex ile buluş, Sarah\'ya mail at, kahve al…</string>

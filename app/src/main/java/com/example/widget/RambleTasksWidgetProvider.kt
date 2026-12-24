@@ -10,12 +10,16 @@ import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.QuotaPreferences
 import com.example.data.local.RambleDatabase
 import com.example.data.local.TaskPriority
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * Home screen widget showing the user's top 3 open tasks with a 1-tap quick record button.
@@ -28,9 +32,11 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
-                updateWidgetsNow(context.applicationContext, appWidgetManager, appWidgetIds)
+                withTimeout(8_000L) {
+                    updateWidgetsNow(context.applicationContext, appWidgetManager, appWidgetIds)
+                }
             } finally {
                 pendingResult.finish()
             }
@@ -38,6 +44,11 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+        @Volatile
+        private var pendingRefreshJob: Job? = null
+
         fun refreshAll(context: Context) {
             val appContext = context.applicationContext
             val manager = AppWidgetManager.getInstance(appContext)
@@ -45,8 +56,11 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
 
-            CoroutineScope(Dispatchers.IO).launch {
-                updateWidgetsNow(appContext, manager, ids)
+            pendingRefreshJob?.cancel()
+            pendingRefreshJob = widgetScope.launch {
+                withTimeout(8_000L) {
+                    updateWidgetsNow(appContext, manager, ids)
+                }
             }
         }
 
@@ -55,41 +69,47 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray
         ) {
-            val openTasks = runCatching {
-                val notes = RambleDatabase.getInstance(context)
-                    .rambleNoteDao()
-                    .observeAllNotes()
-                    .first()
-                    .filter { !it.isArchived && !it.isTrashed }
+            val isLocked = runCatching {
+                QuotaPreferences(context).currentState().biometricLockEnabled
+            }.getOrDefault(false)
 
-                notes.flatMap { note ->
-                    val checked = note.parseCheckedIndices()
-                    val metaMap = note.parseTaskMetaMap()
-                    note.parseTasks().mapIndexedNotNull { idx, text ->
-                        if (idx in checked) null
-                        else {
-                            val priority = metaMap[idx]?.priority ?: TaskPriority.MEDIUM
-                            val dueHint = metaMap[idx]?.dueHint.orEmpty()
-                            WidgetTaskRow(text, priority, dueHint, note.createdAt)
+            val openTasks = if (isLocked) {
+                emptyList()
+            } else {
+                runCatching {
+                    val notes = RambleDatabase.getInstance(context)
+                        .rambleNoteDao()
+                        .getActiveNotesOnce()
+
+                    notes.flatMap { note ->
+                        val checked = note.parseCheckedIndices()
+                        val metaMap = note.parseTaskMetaMap()
+                        note.parseTasks().mapIndexedNotNull { idx, text ->
+                            if (idx in checked) null
+                            else {
+                                val priority = metaMap[idx]?.priority ?: TaskPriority.MEDIUM
+                                val dueHint = metaMap[idx]?.dueHint.orEmpty()
+                                WidgetTaskRow(text, priority, dueHint, note.createdAt)
+                            }
                         }
-                    }
-                }.sortedWith(
-                    compareBy<WidgetTaskRow> {
-                        when (it.priority) {
-                            TaskPriority.HIGH -> 0
-                            TaskPriority.MEDIUM -> 1
-                            TaskPriority.LOW -> 2
-                        }
-                    }.thenBy {
-                        when {
-                            it.dueHint.contains("today", ignoreCase = true) -> 0
-                            it.dueHint.contains("tomorrow", ignoreCase = true) -> 1
-                            it.dueHint.isNotBlank() -> 2
-                            else -> 3
-                        }
-                    }.thenByDescending { it.noteCreatedAt }
-                )
-            }.getOrDefault(emptyList())
+                    }.sortedWith(
+                        compareBy<WidgetTaskRow> {
+                            when (it.priority) {
+                                TaskPriority.HIGH -> 0
+                                TaskPriority.MEDIUM -> 1
+                                TaskPriority.LOW -> 2
+                            }
+                        }.thenBy {
+                            when {
+                                it.dueHint.contains("today", ignoreCase = true) -> 0
+                                it.dueHint.contains("tomorrow", ignoreCase = true) -> 1
+                                it.dueHint.isNotBlank() -> 2
+                                else -> 3
+                            }
+                        }.thenByDescending { it.noteCreatedAt }
+                    )
+                }.getOrDefault(emptyList())
+            }
 
             val openTasksIntent = Intent(context, MainActivity::class.java).apply {
                 action = MainActivity.ACTION_OPEN_TASKS
@@ -113,9 +133,10 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val countText = when (openTasks.size) {
-                0 -> "All clear"
-                1 -> "1 open"
+            val countText = when {
+                isLocked -> context.getString(R.string.widget_tasks_locked_short)
+                openTasks.isEmpty() -> context.getString(R.string.widget_tasks_empty_short)
+                openTasks.size == 1 -> "1 open"
                 else -> "${openTasks.size} open"
             }
 
@@ -132,7 +153,12 @@ class RambleTasksWidgetProvider : AppWidgetProvider() {
                     setOnClickPendingIntent(R.id.widget_tasks_list, openTasksPendingIntent)
                     setOnClickPendingIntent(R.id.widget_tasks_record_button, recordPendingIntent)
 
-                    if (openTasks.isEmpty()) {
+                    if (isLocked) {
+                        setTextViewText(R.id.widget_tasks_empty, context.getString(R.string.widget_tasks_locked))
+                        setViewVisibility(R.id.widget_tasks_empty, View.VISIBLE)
+                        lineIds.forEach { id -> setViewVisibility(id, View.GONE) }
+                    } else if (openTasks.isEmpty()) {
+                        setTextViewText(R.id.widget_tasks_empty, context.getString(R.string.widget_tasks_empty))
                         setViewVisibility(R.id.widget_tasks_empty, View.VISIBLE)
                         lineIds.forEach { id -> setViewVisibility(id, View.GONE) }
                     } else {

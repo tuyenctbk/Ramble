@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">字體大小</string>
     <string name="onboarding_autofiling_title">自動歸檔</string>
     <string name="onboarding_autofiling_sub">自動分到工作、個人或靈感。</string>
-    <string name="onboarding_starter_title">新增範例筆記</string>
-    <string name="onboarding_starter_sub">立即體驗清單和朗讀功能。</string>
     <string name="typed_dialog_title">輸入或貼上筆記</string>
     <string name="typed_dialog_body">適合安靜場合，將草稿整理成清晰筆記和待辦。</string>
     <string name="typed_dialog_hint">例如：明天下午2點見小明，寄信給小王，買咖啡…</string>

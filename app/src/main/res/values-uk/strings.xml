@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Розмір тексту</string>
     <string name="onboarding_autofiling_title">Автосортування</string>
     <string name="onboarding_autofiling_sub">Розподіляє на Робота, Особисте та Ідеї.</string>
-    <string name="onboarding_starter_title">Додати приклад нотатки</string>
-    <string name="onboarding_starter_sub">Одразу спробуйте списки та озвучення.</string>
     <string name="typed_dialog_title">Ввід або вставка</string>
     <string name="typed_dialog_body">Зручно в тиші. Перетворює чернетку на чисті нотатки та завдання.</string>
     <string name="typed_dialog_hint">напр.: Зустріч з Алексом завтра о 14:00, лист Сарі, купити каву…</string>

@@ -1,19 +1,31 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+/build/
+app/build/
+app/release/
+
+# IDE & OS
 *.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+/.idea/
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+Thumbs.db
+
+# Local secrets & signing keystores
 local.properties
 .env
-debug.keystore
+*.jks
+*.keystore
+*.p12
+*.pepk
+
+# Android build outputs & profiling
+*.apk
+*.ap_
+*.aab
+*.dex
+*.hprof
+/captures/
+.externalNativeBuild/
+.cxx/
 .android-preview/

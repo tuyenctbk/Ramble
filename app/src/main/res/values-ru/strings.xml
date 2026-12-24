@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Размер текста</string>
     <string name="onboarding_autofiling_title">Автосортировка</string>
     <string name="onboarding_autofiling_sub">Делит заметки на Работа, Личное и Идеи.</string>
-    <string name="onboarding_starter_title">Добавить пример заметки</string>
-    <string name="onboarding_starter_sub">Сразу попробуйте чек-лист и озвучку.</string>
     <string name="typed_dialog_title">Ввод или вставка</string>
     <string name="typed_dialog_body">Удобно в тишине. Превращает черновик в чистые заметки и задачи.</string>
     <string name="typed_dialog_hint">напр.: Встреча с Алексом завтра в 14:00, письмо Саре, купить кофе…</string>

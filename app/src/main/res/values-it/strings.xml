@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Dimensione testo</string>
     <string name="onboarding_autofiling_title">Archivio auto</string>
     <string name="onboarding_autofiling_sub">Ordina le note in Lavoro, Personale o Idee.</string>
-    <string name="onboarding_starter_title">Aggiungi nota di esempio</string>
-    <string name="onboarding_starter_sub">Prova subito liste e lettura vocale.</string>
     <string name="typed_dialog_title">Scrivi o incolla</string>
     <string name="typed_dialog_body">Perfetto in silenzio. Trasforma bozze in note e attività chiare.</string>
     <string name="typed_dialog_hint">es. Vedere Alex domani alle 14, scrivere a Sara, comprare caffè…</string>

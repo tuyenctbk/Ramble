@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">字体大小</string>
     <string name="onboarding_autofiling_title">自动归档</string>
     <string name="onboarding_autofiling_sub">自动分到工作、个人或灵感。</string>
-    <string name="onboarding_starter_title">添加示例笔记</string>
-    <string name="onboarding_starter_sub">立即体验清单和朗读功能。</string>
     <string name="typed_dialog_title">输入或粘贴笔记</string>
     <string name="typed_dialog_body">适合安静场合，将草稿整理成清晰笔记和待办。</string>
     <string name="typed_dialog_hint">例如：明天下午2点见小明，发邮件给小王，买咖啡…</string>

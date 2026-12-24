@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">글자 크기</string>
     <string name="onboarding_autofiling_title">자동 분류</string>
     <string name="onboarding_autofiling_sub">업무, 개인, 아이디어로 자동 정리.</string>
-    <string name="onboarding_starter_title">샘플 메모 추가</string>
-    <string name="onboarding_starter_sub">체크리스트와 소리 내어 읽기를 바로 체험.</string>
     <string name="typed_dialog_title">메모 입력 또는 붙여넣기</string>
     <string name="typed_dialog_body">조용한 곳에서 유용합니다. 메모를 깔끔하게 정리합니다.</string>
     <string name="typed_dialog_hint">예: 내일 오후 2시 알렉스 미팅, 자료 메일 발송, 커피 구매…</string>

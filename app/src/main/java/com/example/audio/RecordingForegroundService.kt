@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -17,8 +19,11 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.RambleRepository
+import com.example.data.local.QuotaPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import kotlin.math.ln
 
 class RecordingForegroundService : Service() {
@@ -77,8 +83,58 @@ class RecordingForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached for type=$fgsType; saving recording cleanly")
+        stopAndSaveRecording()
+    }
+
+    private fun promoteToForeground() {
+        val notification = buildNotification(isPaused = false, elapsedMs = 0L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun startRecording() {
         if (mediaRecorder != null) return
+
+        // Promote immediately so Android 12+ never crashes with ForegroundServiceDidNotStartInTimeException
+        try {
+            promoteToForeground()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start foreground service", e)
+            RecordingController.updateState {
+                RecordingUiState(
+                    phase = RecordingPhase.IDLE,
+                    errorMessage = "Could not start background recording. Grant Microphone permission and try again."
+                )
+            }
+            stopSelf()
+            return
+        }
+
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPermission) {
+            RecordingController.updateState {
+                RecordingUiState(
+                    phase = RecordingPhase.IDLE,
+                    errorMessage = "Microphone permission is required to record voice notes."
+                )
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
 
         val recordingsDir = File(filesDir, "recordings").apply { mkdirs() }
         val outFile = File(recordingsDir, "ramble_${System.currentTimeMillis()}.m4a")
@@ -111,18 +167,6 @@ class RecordingForegroundService : Service() {
             mediaRecorder = recorder
             segmentStartMs = System.currentTimeMillis()
 
-            val notification = buildNotification(isPaused = false, elapsedMs = 0L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-
             RecordingController.updateState {
                 RecordingUiState(
                     phase = RecordingPhase.RECORDING,
@@ -137,6 +181,8 @@ class RecordingForegroundService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start MediaRecorder", e)
             cleanupRecorder()
+            abandonAudioFocus()
+            currentFile = null
             outFile.delete()
             RecordingController.updateState {
                 RecordingUiState(
@@ -144,6 +190,7 @@ class RecordingForegroundService : Service() {
                     errorMessage = "Microphone unavailable on this device. Try typing or pasting a ramble instead."
                 )
             }
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
@@ -168,6 +215,7 @@ class RecordingForegroundService : Service() {
         val recorder = mediaRecorder ?: return
         if (!isPaused) return
         try {
+            abandonAudioFocus()
             requestAudioFocus()
             recorder.resume()
             segmentStartMs = System.currentTimeMillis()
@@ -198,12 +246,13 @@ class RecordingForegroundService : Service() {
     }
 
     private fun stopAndSaveRecording() {
+        val file = currentFile
+        currentFile = null
         val totalMs = if (isPaused) {
             accumulatedMs
         } else {
             accumulatedMs + (System.currentTimeMillis() - segmentStartMs).coerceAtLeast(0L)
         }
-        val file = currentFile
         val capturedBookmarks = bookmarksMs.toList()
         bookmarksMs.clear()
         tickerJob?.cancel()
@@ -213,14 +262,43 @@ class RecordingForegroundService : Service() {
         RecordingController.updateState { RecordingUiState(phase = RecordingPhase.IDLE) }
 
         if (file != null && file.exists() && file.length() > 0L) {
-            RecordingController.emitCompleted(
-                CompletedRecording(
-                    filePath = file.absolutePath,
-                    durationMs = totalMs.coerceAtLeast(500L),
-                    sizeBytes = file.length(),
-                    bookmarksMs = capturedBookmarks
-                )
+            val completed = CompletedRecording(
+                filePath = file.absolutePath,
+                durationMs = totalMs.coerceAtLeast(500L),
+                sizeBytes = file.length(),
+                bookmarksMs = capturedBookmarks
             )
+            if (RecordingController.hasActiveCollector()) {
+                RecordingController.emitCompleted(completed)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+            // No active UI collector (pocket / notification stop after process recreation): persist directly.
+            val appCtx = applicationContext
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val prefs = QuotaPreferences(appCtx)
+                    val quota = prefs.currentState()
+                    RambleRepository(appCtx).captureAndPolishAudio(
+                        audioFilePath = completed.filePath,
+                        durationMs = completed.durationMs,
+                        sizeBytes = completed.sizeBytes,
+                        mode = quota.selectedMode,
+                        customMode = quota.activeCustomMode,
+                        bookmarksMs = completed.bookmarksMs
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to persist background recording; queueing for UI pickup", e)
+                    RecordingController.emitCompleted(completed)
+                } finally {
+                    launch(Dispatchers.Main.immediate) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+            return
         } else {
             file?.delete()
         }
@@ -233,8 +311,9 @@ class RecordingForegroundService : Service() {
         tickerJob?.cancel()
         cleanupRecorder()
         abandonAudioFocus()
-        currentFile?.delete()
+        val file = currentFile
         currentFile = null
+        file?.delete()
         bookmarksMs.clear()
         RecordingController.updateState { RecordingUiState(phase = RecordingPhase.IDLE) }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -411,6 +490,10 @@ class RecordingForegroundService : Service() {
         tickerJob?.cancel()
         cleanupRecorder()
         abandonAudioFocus()
+        RecordingController.updateState { current ->
+            if (current.phase != RecordingPhase.IDLE) RecordingUiState(phase = RecordingPhase.IDLE)
+            else current
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -429,10 +512,23 @@ class RecordingForegroundService : Service() {
 
         fun sendCommand(context: Context, action: String) {
             val intent = Intent(context, RecordingForegroundService::class.java).setAction(action)
-            if (action == ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            val result = runCatching {
+                if (action == ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+            result.onFailure { err ->
+                Log.e(TAG, "Failed to dispatch recording command $action", err)
+                if (action == ACTION_START) {
+                    RecordingController.updateState {
+                        RecordingUiState(
+                            phase = RecordingPhase.IDLE,
+                            errorMessage = "Could not start recording right now. Open Ramble and try again."
+                        )
+                    }
+                }
             }
         }
 
@@ -440,7 +536,7 @@ class RecordingForegroundService : Service() {
             val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
             val mins = totalSeconds / 60L
             val secs = totalSeconds % 60L
-            return "%02d:%02d".format(mins, secs)
+            return String.format(Locale.US, "%02d:%02d", mins, secs)
         }
     }
 }

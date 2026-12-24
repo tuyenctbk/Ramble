@@ -12,6 +12,18 @@ interface RambleNoteDao {
     @Query("SELECT * FROM ramble_notes ORDER BY isPinned DESC, createdAt DESC")
     fun observeAllNotes(): Flow<List<RambleNoteEntity>>
 
+    @Query("SELECT * FROM ramble_notes ORDER BY isPinned DESC, createdAt DESC")
+    suspend fun getAllNotesOnce(): List<RambleNoteEntity>
+
+    @Query("SELECT * FROM ramble_notes WHERE isArchived = 0 AND deletedAt IS NULL ORDER BY isPinned DESC, createdAt DESC")
+    suspend fun getActiveNotesOnce(): List<RambleNoteEntity>
+
+    @Query("SELECT * FROM ramble_notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    suspend fun getTrashedNotesOnce(): List<RambleNoteEntity>
+
+    @Query("SELECT * FROM ramble_notes WHERE audioFilePath IS NOT NULL AND audioFilePath != ''")
+    suspend fun getNotesWithAudioOnce(): List<RambleNoteEntity>
+
     @Query("SELECT * FROM ramble_notes WHERE id = :id LIMIT 1")
     suspend fun getNoteById(id: Long): RambleNoteEntity?
 
@@ -27,11 +39,14 @@ interface RambleNoteDao {
     @Query("UPDATE ramble_notes SET isPinned = :pinned, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE ramble_notes SET isArchived = :archived, isPinned = CASE WHEN :archived = 1 THEN 0 ELSE isPinned END, updatedAt = :updatedAt WHERE id = :id")
+    @Query("UPDATE ramble_notes SET isArchived = :archived, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setArchived(id: Long, archived: Boolean, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE ramble_notes SET deletedAt = :deletedAt, isPinned = CASE WHEN :deletedAt IS NOT NULL THEN 0 ELSE isPinned END, updatedAt = :updatedAt WHERE id = :id")
+    @Query("UPDATE ramble_notes SET deletedAt = :deletedAt, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setDeletedAt(id: Long, deletedAt: Long?, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE ramble_notes SET audioFilePath = NULL, audioSizeBytes = 0, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun clearAudioForNote(id: Long, updatedAt: Long = System.currentTimeMillis())
 
     @Query("UPDATE ramble_notes SET notebookId = :notebookId, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setNotebook(id: Long, notebookId: String?, updatedAt: Long = System.currentTimeMillis())

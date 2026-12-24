@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +24,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.example.audio.PlaybackUiState
 import com.example.audio.RecordingForegroundService
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioPlaybackBar(
     noteId: Long,
@@ -66,6 +70,12 @@ fun AudioPlaybackBar(
     var isScrubbing by remember(noteId) { mutableStateOf(false) }
     var scrubFraction by remember(noteId) { mutableFloatStateOf(0f) }
     val displayFraction = if (isScrubbing) scrubFraction else liveFraction
+    val sliderState = rememberSliderState(value = displayFraction)
+    LaunchedEffect(displayFraction) {
+        if (!sliderState.isDragging) {
+            sliderState.value = displayFraction
+        }
+    }
     val displayPosMs = if (isScrubbing) {
         (effectiveDuration * scrubFraction).toLong()
     } else if (isThisActive) {
@@ -110,16 +120,19 @@ fun AudioPlaybackBar(
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Slider(
-                        value = displayFraction,
+                        state = sliderState,
                         onValueChange = { next ->
-                            if (!isThisActive) {
-                                onTogglePlay()
-                            }
                             isScrubbing = true
                             scrubFraction = next
+                            sliderState.value = next
                         },
                         onValueChangeFinished = {
-                            onSeek(scrubFraction)
+                            if (isThisActive) {
+                                onSeek(scrubFraction)
+                            } else {
+                                onTogglePlay()
+                                onSeek(scrubFraction)
+                            }
                             isScrubbing = false
                         },
                         colors = SliderDefaults.colors(

@@ -6,10 +6,10 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.data.local.PolishStatus
 import com.example.data.local.QuotaPreferences
 import com.example.data.local.RambleDatabase
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -20,11 +20,15 @@ class AudioRetentionWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val prefs = QuotaPreferences(applicationContext).currentState()
-        if (prefs.audioRetentionDays > 0) {
-            purgeExpiredAudioNow(applicationContext, prefs.audioRetentionDays)
+        return try {
+            val prefs = QuotaPreferences(applicationContext).currentState()
+            if (prefs.audioRetentionDays > 0) {
+                purgeExpiredAudioNow(applicationContext, prefs.audioRetentionDays)
+            }
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
         }
-        return Result.success()
     }
 
     companion object {
@@ -53,20 +57,22 @@ class AudioRetentionWorker(
                 if (retentionDays <= 0) return@withContext 0
                 val cutoffMs = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(retentionDays.toLong())
                 val dao = RambleDatabase.getInstance(context).rambleNoteDao()
-                val allNotes = dao.observeAllNotes().first()
+                val notesWithAudio = dao.getNotesWithAudioOnce()
                 var removedCount = 0
-                allNotes.forEach { note ->
-                    val path = note.audioFilePath
-                    if (!path.isNullOrBlank() && note.createdAt < cutoffMs) {
-                        runCatching { File(path).delete() }
-                        dao.update(
-                            note.copy(
-                                audioFilePath = null,
-                                audioSizeBytes = 0L,
-                                updatedAt = System.currentTimeMillis()
-                            )
-                        )
-                        removedCount++
+                notesWithAudio.forEach { note ->
+                    val path = note.audioFilePath ?: return@forEach
+                    val status = note.status
+                    // Never delete audio that hasn't been transcribed or is queued/processing
+                    if (status == PolishStatus.PROCESSING || status == PolishStatus.QUEUED_RETRY) return@forEach
+                    if (note.rawTranscript.isBlank()) return@forEach
+                    val file = File(path)
+                    val ageTimestamp = if (file.exists()) file.lastModified() else note.updatedAt
+                    if (ageTimestamp < cutoffMs) {
+                        val deleted = !file.exists() || runCatching { file.delete() }.getOrDefault(false)
+                        if (deleted) {
+                            dao.clearAudioForNote(note.id, System.currentTimeMillis())
+                            removedCount++
+                        }
                     }
                 }
                 removedCount

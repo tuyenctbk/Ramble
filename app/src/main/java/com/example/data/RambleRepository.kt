@@ -3,9 +3,11 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import androidx.exifinterface.media.ExifInterface
 import com.example.actions.NotePdfExporter
 import com.example.ai.AiPolishOutcome
 import com.example.ai.AskNotesAnswer
@@ -35,11 +37,11 @@ import com.example.worker.DailyReminderWorker
 import com.example.worker.TaskReminderWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Calendar
+import java.util.Locale
 
 sealed interface SaveAndPolishFeedback {
     data class Polished(
@@ -87,6 +89,7 @@ class RambleRepository(
     suspend fun deleteNotebook(notebookId: String) {
         quotaPreferences.deleteNotebook(notebookId)
         dao.clearNotebookId(notebookId)
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun assignNoteToNotebook(noteId: Long, notebookId: String?) {
@@ -129,43 +132,11 @@ class RambleRepository(
         }
     }
 
-    suspend fun createStarterSampleNote(): Long {
-        val sampleTasks = listOf(
-            "Tap the bell icon to try a 1-hour reminder",
-            "Try the Read Aloud button inside this note",
-            "Tap the red mic button for your first real walk note"
-        )
-        val sampleMeta = mapOf(
-            0 to TaskMeta(priority = TaskPriority.HIGH, dueHint = "Today"),
-            1 to TaskMeta(priority = TaskPriority.MEDIUM, dueHint = "Today")
-        )
-        val insertedId = dao.insert(
-            RambleNoteEntity(
-                title = "Welcome to Ramble — Sample Note",
-                modeKey = OutputMode.BULLETS.key,
-                statusKey = PolishStatus.RAW_LOCAL.key,
-                statusDetail = "Sample starter note (0 AI credits used)",
-                rawTranscript = "Hey, quick welcome test! Today I want to try setting a reminder on a task, listen to this note read aloud, and then record my first real voice note while walking.",
-                formattedBody = "• Tap the red mic button anytime to think out loud—even offline.\n• Ramble turns rough speech into clean notes, checklists, calendar events, and email drafts.\n• Long-press the Ramble app icon on your home screen for 1-tap shortcuts, or add the Today's Tasks widget.",
-                bulletsJson = RambleNoteEntity.encodeStringList(
-                    listOf(
-                        "Tap the red mic button anytime to think out loud—even offline.",
-                        "Ramble turns rough speech into clean notes, checklists, calendar events, and email drafts.",
-                        "Long-press the Ramble app icon for 1-tap shortcuts or add the Today's Tasks widget."
-                    )
-                ),
-                tasksJson = RambleNoteEntity.encodeStringList(sampleTasks),
-                taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(sampleMeta),
-                tagsJson = RambleNoteEntity.encodeStringList(listOf("Welcome", "Tips")),
-                modelUsed = "Starter Sample",
-                notebookId = "nb_ideas"
-            )
-        )
+    suspend fun setBiometricLockEnabled(enabled: Boolean) {
+        quotaPreferences.setBiometricLockEnabled(enabled)
         RambleTasksWidgetProvider.refreshAll(context)
-        return insertedId
     }
 
-    suspend fun setBiometricLockEnabled(enabled: Boolean) = quotaPreferences.setBiometricLockEnabled(enabled)
     suspend fun setAudioRetentionDays(days: Int): Int {
         quotaPreferences.setAudioRetentionDays(days)
         AudioRetentionWorker.syncSchedule(context, days)
@@ -175,9 +146,19 @@ class RambleRepository(
 
     suspend fun setSimulateFreeTierExceeded(enabled: Boolean) = quotaPreferences.setSimulateFreeTierExceeded(enabled)
     suspend fun claimReferralBonus() = quotaPreferences.claimReferralBonus(10)
-    suspend fun saveByokKey(rawKey: String) = quotaPreferences.saveByokKey(rawKey)
+    suspend fun saveByokKey(rawKey: String): Boolean = quotaPreferences.saveByokKey(rawKey)
     suspend fun setByokEnabled(enabled: Boolean) = quotaPreferences.setByokEnabled(enabled)
     suspend fun clearByokKey() = quotaPreferences.clearByokKey()
+
+    private fun deleteFileSafely(path: String?): Boolean {
+        if (path.isNullOrBlank()) return true
+        return try {
+            val file = File(path)
+            !file.exists() || file.delete()
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     suspend fun importAudioFromUri(
         uri: Uri,
@@ -205,7 +186,8 @@ class RambleRepository(
                         val buffer = ByteArray(8 * 1024)
                         while (true) {
                             val read = input.read(buffer)
-                            if (read <= 0) break
+                            if (read < 0) break
+                            if (read == 0) continue
                             totalBytes += read
                             if (totalBytes > maxBytes) {
                                 throw IllegalStateException("Audio file is larger than 18 MB limit.")
@@ -217,7 +199,7 @@ class RambleRepository(
             }
 
             if (ok.isFailure || totalBytes <= 0L) {
-                runCatching { destFile.delete() }
+                deleteFileSafely(destFile.absolutePath)
                 return@withContext Result.failure<Triple<String, Long, Long>>(
                     ok.exceptionOrNull() ?: IllegalStateException("Audio file was empty.")
                 )
@@ -292,6 +274,7 @@ class RambleRepository(
                 notebookId = quota.activeNotebookId
             )
         )
+        RambleTasksWidgetProvider.refreshAll(context)
 
         if (quota.isOutOfCredits) {
             return SaveAndPolishFeedback.SavedQuotaFallback(insertedId)
@@ -341,7 +324,7 @@ class RambleRepository(
                 rawTranscript = rawRamble.trim(),
                 formattedBody = localCleaned.formattedBody,
                 bulletsJson = RambleNoteEntity.encodeStringList(localCleaned.bullets),
-                tasksJson = RambleNoteEntity.encodeStringList(localCleaned.tasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(localCleaned.tasks),
                 taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(localCleaned.taskMeta),
                 tagsJson = RambleNoteEntity.encodeStringList(localCleaned.tags),
                 calendarJson = RambleNoteEntity.encodeCalendarAction(localCleaned.calendarEvent),
@@ -379,26 +362,51 @@ class RambleRepository(
         val targetModeKey = resolvedCustomMode?.modeKey ?: targetMode.key
 
         if (quota.isOutOfCredits) {
-            val localFallback = LocalTranscriptCleaner.cleanAndFormat(existing.rawTranscript, targetMode)
-            dao.update(
-                existing.copy(
-                    modeKey = targetModeKey,
-                    statusKey = PolishStatus.QUOTA_EXCEEDED_LOCAL.key,
-                    statusDetail = "Monthly free AI credits used — re-formatted locally for free.",
-                    title = if (existing.rawTranscript.isNotBlank()) localFallback.title else existing.title,
-                    formattedBody = localFallback.formattedBody,
-                    bulletsJson = RambleNoteEntity.encodeStringList(localFallback.bullets),
-                    tasksJson = RambleNoteEntity.encodeStringList(localFallback.tasks),
-                    taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(localFallback.taskMeta),
-                    tagsJson = RambleNoteEntity.encodeStringList(localFallback.tags),
-                    calendarJson = RambleNoteEntity.encodeCalendarAction(localFallback.calendarEvent),
-                    emailJson = RambleNoteEntity.encodeEmailAction(localFallback.emailDraft),
-                    socialPost = localFallback.socialPost,
-                    modelUsed = localFallback.modelUsed,
-                    updatedAt = System.currentTimeMillis()
+            if (existing.rawTranscript.isBlank()) {
+                dao.update(
+                    existing.copy(
+                        modeKey = targetModeKey,
+                        statusKey = PolishStatus.QUOTA_EXCEEDED_LOCAL.key,
+                        statusDetail = "Monthly free AI credits used — audio saved safely on device.",
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                val localFallback = LocalTranscriptCleaner.cleanAndFormat(existing.rawTranscript, targetMode)
+                dao.update(
+                    existing.copy(
+                        modeKey = targetModeKey,
+                        statusKey = PolishStatus.QUOTA_EXCEEDED_LOCAL.key,
+                        statusDetail = "Monthly free AI credits used — re-formatted locally for free.",
+                        title = localFallback.title,
+                        formattedBody = localFallback.formattedBody,
+                        bulletsJson = RambleNoteEntity.encodeStringList(localFallback.bullets),
+                        tasksJson = RambleNoteEntity.encodeIndexedStringList(localFallback.tasks),
+                        checkedTasksJson = "[]",
+                        taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(localFallback.taskMeta),
+                        tagsJson = RambleNoteEntity.encodeStringList(localFallback.tags),
+                        calendarJson = RambleNoteEntity.encodeCalendarAction(localFallback.calendarEvent),
+                        emailJson = RambleNoteEntity.encodeEmailAction(localFallback.emailDraft),
+                        socialPost = localFallback.socialPost,
+                        modelUsed = localFallback.modelUsed,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            RambleTasksWidgetProvider.refreshAll(context)
+            return SaveAndPolishFeedback.SavedQuotaFallback(noteId)
+        }
+
+        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return handleOutcome(
+                existing = existing,
+                targetMode = targetMode,
+                targetModeKey = targetModeKey,
+                outcome = AiPolishOutcome.PermanentFailure(
+                    "Your saved API key could not be decrypted. Re-enter it in Settings."
                 )
             )
-            return SaveAndPolishFeedback.SavedQuotaFallback(noteId)
         }
 
         dao.update(
@@ -409,8 +417,6 @@ class RambleRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
-
-        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
 
         return handleOutcome(
             existing = existing,
@@ -453,18 +459,50 @@ class RambleRepository(
                 while (maxDim / sampleSize > 1600) {
                     sampleSize *= 2
                 }
+                val rotationDegrees = try {
+                    resolver.openInputStream(sourceUri)?.use { exifStream ->
+                        when (
+                            ExifInterface(exifStream).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION,
+                                ExifInterface.ORIENTATION_NORMAL
+                            )
+                        ) {
+                            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    } ?: 0f
+                } catch (_: Exception) {
+                    0f
+                }
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val bitmap = resolver.openInputStream(sourceUri)?.use { input ->
+                val rawBitmap = resolver.openInputStream(sourceUri)?.use { input ->
                     BitmapFactory.decodeStream(input, null, decodeOpts)
                 } ?: throw IllegalStateException("Could not decode selected photo.")
 
-                val dir = File(context.filesDir, "ramble_images").apply { mkdirs() }
-                val outFile = File(dir, "photo_${noteId}_${System.currentTimeMillis()}.jpg")
-                FileOutputStream(outFile).use { fos ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                var finalBitmap: Bitmap = rawBitmap
+                try {
+                    if (rotationDegrees != 0f) {
+                        val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                        val rotated = Bitmap.createBitmap(
+                            rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true
+                        )
+                        if (rotated !== rawBitmap) {
+                            rawBitmap.recycle()
+                            finalBitmap = rotated
+                        }
+                    }
+                    val dir = File(context.filesDir, "ramble_images").apply { mkdirs() }
+                    val outFile = File(dir, "photo_${noteId}_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(outFile).use { fos ->
+                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                    }
+                    outFile.absolutePath
+                } finally {
+                    if (!finalBitmap.isRecycled) finalBitmap.recycle()
+                    if (!rawBitmap.isRecycled) rawBitmap.recycle()
                 }
-                bitmap.recycle()
-                outFile.absolutePath
             }
         }.getOrElse { err ->
             return Result.failure(err)
@@ -472,7 +510,7 @@ class RambleRepository(
 
         // Remove older photo if replacing
         existing.photoFilePath?.let { oldPath ->
-            if (oldPath != savedPath) runCatching { File(oldPath).delete() }
+            if (oldPath != savedPath) deleteFileSafely(oldPath)
         }
 
         dao.update(
@@ -498,9 +536,7 @@ class RambleRepository(
 
     suspend fun removePhotoFromNote(noteId: Long) = withContext(Dispatchers.IO) {
         val existing = dao.getNoteById(noteId) ?: return@withContext
-        existing.photoFilePath?.let { path ->
-            runCatching { File(path).delete() }
-        }
+        deleteFileSafely(existing.photoFilePath)
         dao.update(
             existing.copy(
                 photoFilePath = null,
@@ -530,18 +566,12 @@ class RambleRepository(
         val matchedCustom = existing.customModeId?.let { cid ->
             quota.customModes.firstOrNull { it.id == cid }
         }
+        val previousAudioPath = existing.audioFilePath
 
-        // Replace audio pointer with latest follow-up clip if previous audio is missing,
-        // or keep existing audio clean if user wants playback of the newly appended recording.
-        existing.audioFilePath?.let { oldPath ->
-            if (oldPath != followUpAudioPath) {
-                runCatching { File(oldPath).delete() }
-            }
-        }
-
+        // Keep durationMs matching the newly attached playable follow-up clip (never delete old audio before AI succeeds).
         val updatedWithAudio = existing.copy(
             audioFilePath = followUpAudioPath,
-            durationMs = existing.durationMs + durationMs,
+            durationMs = durationMs,
             audioSizeBytes = sizeBytes,
             bookmarksJson = RambleNoteEntity.encodeLongList(bookmarksMs),
             updatedAt = System.currentTimeMillis()
@@ -562,7 +592,20 @@ class RambleRepository(
                     rawTranscript = appendedTranscript
                 )
             )
+            RambleTasksWidgetProvider.refreshAll(context)
             return SaveAndPolishFeedback.SavedQuotaFallback(noteId)
+        }
+
+        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return handleOutcome(
+                existing = updatedWithAudio,
+                targetMode = existing.mode,
+                targetModeKey = existing.modeKey,
+                outcome = AiPolishOutcome.PermanentFailure(
+                    "Your saved API key could not be decrypted. Re-enter it in Settings."
+                )
+            )
         }
 
         dao.update(
@@ -572,8 +615,7 @@ class RambleRepository(
             )
         )
 
-        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
-        return handleOutcome(
+        val feedback = handleOutcome(
             existing = updatedWithAudio,
             targetMode = existing.mode,
             targetModeKey = existing.modeKey,
@@ -589,10 +631,14 @@ class RambleRepository(
                 preferEconomyLite = quota.ecoLiteMode || quota.isApproachingLimit
             )
         )
+        if (feedback is SaveAndPolishFeedback.Polished && !previousAudioPath.isNullOrBlank() && previousAudioPath != followUpAudioPath) {
+            deleteFileSafely(previousAudioPath)
+        }
+        return feedback
     }
 
     suspend fun exportFullBackupToUri(uri: Uri): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
-        val allNotes = dao.observeAllNotes().first().filter { !it.isTrashed }
+        val allNotes = dao.getAllNotesOnce().filter { !it.isTrashed }
         val quota = quotaPreferences.currentState()
         val ok = RambleBackupManager.writeBackupToUri(context, uri, allNotes, quota)
         ok to allNotes.size
@@ -606,7 +652,7 @@ class RambleRepository(
         val parsed = RambleBackupManager.readBackupFromUri(context, uri)
             .getOrElse { return@withContext Result.failure(it) }
 
-        val addedModes = quotaPreferences.restoreBackupPreferences(
+        val prefResult = quotaPreferences.restoreBackupPreferences(
             restoredCustomModes = parsed.customModes,
             restoredNotebooks = parsed.notebooks,
             outputLanguage = parsed.outputLanguage,
@@ -622,29 +668,45 @@ class RambleRepository(
             AudioRetentionWorker.syncSchedule(context, days)
         }
 
-        val existingNotes = dao.observeAllNotes().first()
+        if (parsed.dailyReminderEnabled != null || parsed.dailyReminderHour != null || parsed.dailyReminderMinute != null) {
+            val updatedQuota = quotaPreferences.currentState()
+            if (updatedQuota.dailyReminderEnabled) {
+                DailyReminderWorker.schedule(context, updatedQuota.dailyReminderHour, updatedQuota.dailyReminderMinute)
+            } else {
+                DailyReminderWorker.cancel(context)
+            }
+        }
+
+        val existingNotes = dao.getAllNotesOnce()
         val existingSignatures = existingNotes
-            .map { "${it.createdAt}|${it.title.trim().lowercase()}" }
+            .map { "${it.createdAt}|${it.title.trim().lowercase(Locale.ROOT)}" }
             .toMutableSet()
 
         var imported = 0
         var skipped = 0
         parsed.notes.forEach { candidate ->
-            val sig = "${candidate.createdAt}|${candidate.title.trim().lowercase()}"
+            val sig = "${candidate.createdAt}|${candidate.title.trim().lowercase(Locale.ROOT)}"
             if (sig in existingSignatures) {
                 skipped++
             } else {
-                dao.insert(candidate.copy(id = 0L))
+                val mappedNotebookId = candidate.notebookId?.let { nbId ->
+                    prefResult.notebookIdRemap[nbId] ?: nbId
+                }
+                dao.insert(candidate.copy(id = 0L, notebookId = mappedNotebookId))
                 existingSignatures.add(sig)
                 imported++
             }
+        }
+
+        if (imported > 0) {
+            RambleTasksWidgetProvider.refreshAll(context)
         }
 
         Result.success(
             BackupRestoreSummary(
                 notesImported = imported,
                 notesSkipped = skipped,
-                customModesAdded = addedModes
+                customModesAdded = prefResult.addedModes
             )
         )
     }
@@ -670,13 +732,27 @@ class RambleRepository(
                     statusDetail = "Refined locally for free (monthly AI credits used).",
                     formattedBody = localRefined.formattedBody,
                     bulletsJson = RambleNoteEntity.encodeStringList(localRefined.bullets),
-                    tasksJson = RambleNoteEntity.encodeStringList(localRefined.tasks),
+                    tasksJson = RambleNoteEntity.encodeIndexedStringList(localRefined.tasks),
+                    checkedTasksJson = "[]",
                     tagsJson = RambleNoteEntity.encodeStringList(localRefined.tags),
                     modelUsed = localRefined.modelUsed,
                     updatedAt = System.currentTimeMillis()
                 )
             )
+            RambleTasksWidgetProvider.refreshAll(context)
             return SaveAndPolishFeedback.SavedQuotaFallback(noteId)
+        }
+
+        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return handleOutcome(
+                existing = existing,
+                targetMode = existing.mode,
+                targetModeKey = existing.modeKey,
+                outcome = AiPolishOutcome.PermanentFailure(
+                    "Your saved API key could not be decrypted. Re-enter it in Settings."
+                )
+            )
         }
 
         dao.update(
@@ -687,7 +763,6 @@ class RambleRepository(
             )
         )
 
-        val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
         return handleOutcome(
             existing = existing,
             targetMode = existing.mode,
@@ -738,6 +813,9 @@ class RambleRepository(
         }
 
         val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return SynthesisOutcome.Error("Your saved API key could not be decrypted. Re-enter it in Settings.")
+        }
         val outcome = geminiService.generateDailyDigest(
             notes = targetNotes,
             scopeLabel = scopeLabel,
@@ -770,6 +848,9 @@ class RambleRepository(
         }
 
         val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return SynthesisOutcome.Error("Your saved API key could not be decrypted. Re-enter it in Settings.")
+        }
         val outcome = geminiService.askMyNotes(
             question = question,
             notes = active,
@@ -785,40 +866,40 @@ class RambleRepository(
     }
 
     suspend fun computeStorageSummary(): AudioStorageSummary = withContext(Dispatchers.IO) {
-        val all = dao.observeAllNotes().first()
+        val all = dao.getAllNotesOnce()
         var fileCount = 0
         var totalBytes = 0L
+        var nonTrashedNotes = 0
         all.forEach { note ->
-            val path = note.audioFilePath
-            if (!path.isNullOrBlank()) {
-                val file = File(path)
-                if (file.exists()) {
-                    fileCount++
-                    totalBytes += file.length()
+            if (!note.isTrashed) {
+                nonTrashedNotes++
+                val path = note.audioFilePath
+                if (!path.isNullOrBlank()) {
+                    val file = File(path)
+                    if (file.exists()) {
+                        fileCount++
+                        totalBytes += file.length()
+                    }
                 }
             }
         }
         AudioStorageSummary(
             audioFileCount = fileCount,
             totalAudioBytes = totalBytes,
-            notesCount = all.size
+            notesCount = nonTrashedNotes
         )
     }
 
     suspend fun purgeAllRawAudioKeepingText(): Int = withContext(Dispatchers.IO) {
-        val all = dao.observeAllNotes().first()
+        val notesWithAudio = dao.getNotesWithAudioOnce()
         var deletedCount = 0
-        all.forEach { note ->
-            val path = note.audioFilePath
-            if (!path.isNullOrBlank()) {
-                runCatching { File(path).delete() }
-                dao.update(
-                    note.copy(
-                        audioFilePath = null,
-                        audioSizeBytes = 0L,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                )
+        notesWithAudio.forEach { note ->
+            val path = note.audioFilePath ?: return@forEach
+            val status = note.status
+            if (status == PolishStatus.PROCESSING || status == PolishStatus.QUEUED_RETRY) return@forEach
+            if (note.rawTranscript.isBlank()) return@forEach
+            if (deleteFileSafely(path)) {
+                dao.clearAudioForNote(note.id, System.currentTimeMillis())
                 deletedCount++
             }
         }
@@ -830,8 +911,8 @@ class RambleRepository(
         targetMode: OutputMode,
         customMode: CustomOutputMode? = null
     ): SaveAndPolishFeedback {
-        val all = dao.observeAllNotes().first()
-        val selected = noteIds.mapNotNull { id -> all.firstOrNull { it.id == id } }
+        val all = dao.getAllNotesOnce()
+        val selected = noteIds.mapNotNull { id -> all.firstOrNull { it.id == id && !it.isTrashed } }
         if (selected.size < 2) {
             return SaveAndPolishFeedback.LocalFallbackWithError(-1L, "Select at least 2 notes to merge.")
         }
@@ -878,12 +959,13 @@ class RambleRepository(
                 rawTranscript = combinedRaw,
                 formattedBody = localBody,
                 bulletsJson = RambleNoteEntity.encodeStringList(combinedBullets),
-                tasksJson = RambleNoteEntity.encodeStringList(combinedTasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(combinedTasks),
                 tagsJson = RambleNoteEntity.encodeStringList(combinedTags),
                 modelUsed = "Local Merge (Free)",
                 notebookId = quota.activeNotebookId
             )
         )
+        RambleTasksWidgetProvider.refreshAll(context)
 
         if (quota.isOutOfCredits) {
             return SaveAndPolishFeedback.SavedQuotaFallback(insertedId)
@@ -892,6 +974,16 @@ class RambleRepository(
         val inserted = dao.getNoteById(insertedId)
             ?: return SaveAndPolishFeedback.LocalFallbackWithError(insertedId, "Merged note unavailable.")
         val byokKey = if (quota.byokActive) quotaPreferences.readDecryptedByokKey() else null
+        if (quota.byokActive && byokKey.isNullOrBlank()) {
+            return handleOutcome(
+                existing = inserted,
+                targetMode = targetMode,
+                targetModeKey = targetModeKey,
+                outcome = AiPolishOutcome.PermanentFailure(
+                    "Your saved API key could not be decrypted. Re-enter it in Settings."
+                )
+            )
+        }
         return handleOutcome(
             existing = inserted,
             targetMode = targetMode,
@@ -902,23 +994,17 @@ class RambleRepository(
                 customMode = customMode,
                 outputLanguage = quota.outputLanguage,
                 customGlossary = quota.customGlossary,
-                byokApiKey = byokKey
+                byokApiKey = byokKey,
+                preferEconomyLite = quota.ecoLiteMode || quota.isApproachingLimit
             )
         )
     }
 
     suspend fun removeAudioOnlyForNote(noteId: Long) = withContext(Dispatchers.IO) {
         val note = dao.getNoteById(noteId) ?: return@withContext
-        note.audioFilePath?.let { path ->
-            runCatching { File(path).delete() }
+        if (deleteFileSafely(note.audioFilePath)) {
+            dao.clearAudioForNote(note.id, System.currentTimeMillis())
         }
-        dao.update(
-            note.copy(
-                audioFilePath = null,
-                audioSizeBytes = 0L,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
     }
 
     private fun buildLocalDigestFallback(
@@ -959,13 +1045,13 @@ class RambleRepository(
         question: String,
         notes: List<RambleNoteEntity>
     ): AskNotesAnswer {
-        val terms = question.lowercase()
-            .split(Regex("""[^a-z0-9]+"""))
+        val terms = question.lowercase(Locale.ROOT)
+            .split(Regex("""[^\p{L}\p{N}]+"""))
             .filter { it.length >= 3 }
             .distinct()
 
         val scored = notes.map { note ->
-            val haystack = "${note.title} ${note.formattedBody} ${note.rawTranscript} ${note.parseTags().joinToString(" ")}".lowercase()
+            val haystack = "${note.title} ${note.formattedBody} ${note.rawTranscript} ${note.parseTags().joinToString(" ")}".lowercase(Locale.ROOT)
             val hits = terms.count { it in haystack }
             note to hits
         }.filter { it.second > 0 }
@@ -1006,8 +1092,15 @@ class RambleRepository(
                         quotaPreferences.recordFallbackCascade()
                     }
                 }
+                val latest = dao.getNoteById(existing.id) ?: return SaveAndPolishFeedback.Polished(
+                    title = res.title,
+                    usedByok = outcome.usedByok
+                )
+                if (latest.isTrashed) {
+                    return SaveAndPolishFeedback.Polished(title = res.title, usedByok = outcome.usedByok)
+                }
                 val quota = quotaPreferences.currentState()
-                val autoFiled = if (existing.notebookId == null && quota.autoFilingEnabled) {
+                val autoFiled = if (latest.notebookId == null && quota.autoFilingEnabled) {
                     SmartAutoFiler.suggestNotebook(
                         title = res.title,
                         body = res.formattedBody,
@@ -1017,23 +1110,39 @@ class RambleRepository(
                         notebooks = quota.notebooks
                     )
                 } else null
+                val oldCheckedTexts = latest.parseTasks()
+                    .filterIndexed { idx, _ -> idx in latest.parseCheckedIndices() }
+                    .map { it.trim().lowercase(Locale.ROOT) }
+                    .toSet()
+                val reconciledChecked = res.tasks.mapIndexedNotNull { idx, text ->
+                    if (text.trim().lowercase(Locale.ROOT) in oldCheckedTexts) idx else null
+                }.toSet()
                 dao.update(
-                    existing.copy(
+                    latest.copy(
                         title = res.title,
                         modeKey = targetModeKey,
                         statusKey = if (outcome.usedByok) PolishStatus.POLISHED_BYOK.key else PolishStatus.POLISHED_CLOUD.key,
                         statusDetail = "",
+                        audioFilePath = existing.audioFilePath ?: latest.audioFilePath,
+                        durationMs = if (existing.durationMs > 0L) existing.durationMs else latest.durationMs,
+                        audioSizeBytes = if (existing.audioSizeBytes > 0L) existing.audioSizeBytes else latest.audioSizeBytes,
+                        bookmarksJson = if (existing.bookmarksJson != "[]") existing.bookmarksJson else latest.bookmarksJson,
                         rawTranscript = res.transcript,
                         formattedBody = res.formattedBody,
                         bulletsJson = RambleNoteEntity.encodeStringList(res.bullets),
-                        tasksJson = RambleNoteEntity.encodeStringList(res.tasks),
+                        tasksJson = RambleNoteEntity.encodeIndexedStringList(res.tasks),
+                        checkedTasksJson = RambleNoteEntity.encodeIntSet(reconciledChecked),
                         taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(res.taskMeta),
-                        tagsJson = RambleNoteEntity.encodeStringList(res.tags),
+                        tagsJson = if (latest.parseTags().isEmpty() || latest.status == PolishStatus.PROCESSING) {
+                            RambleNoteEntity.encodeStringList(res.tags)
+                        } else {
+                            latest.tagsJson
+                        },
                         calendarJson = RambleNoteEntity.encodeCalendarAction(res.calendarEvent),
                         emailJson = RambleNoteEntity.encodeEmailAction(res.emailDraft),
                         socialPost = res.socialPost,
                         modelUsed = res.modelUsed,
-                        notebookId = existing.notebookId ?: autoFiled?.id,
+                        notebookId = latest.notebookId ?: autoFiled?.id,
                         updatedAt = System.currentTimeMillis()
                     )
                 )
@@ -1046,41 +1155,45 @@ class RambleRepository(
             }
 
             is AiPolishOutcome.TransientFailure -> {
-                val localFallback = LocalTranscriptCleaner.cleanAndFormat(existing.rawTranscript, targetMode)
+                val latest = dao.getNoteById(existing.id) ?: return SaveAndPolishFeedback.QueuedForRetry(existing.id, outcome.message)
+                val localFallback = LocalTranscriptCleaner.cleanAndFormat(latest.rawTranscript, targetMode)
                 dao.update(
-                    existing.copy(
+                    latest.copy(
                         modeKey = targetModeKey,
                         statusKey = PolishStatus.QUEUED_RETRY.key,
                         statusDetail = outcome.message,
-                        formattedBody = if (existing.formattedBody.isBlank()) localFallback.formattedBody else existing.formattedBody,
-                        tagsJson = if (existing.parseTags().isEmpty()) {
+                        formattedBody = if (latest.formattedBody.isBlank()) localFallback.formattedBody else latest.formattedBody,
+                        tagsJson = if (latest.parseTags().isEmpty()) {
                             RambleNoteEntity.encodeStringList(localFallback.tags)
                         } else {
-                            existing.tagsJson
+                            latest.tagsJson
                         },
                         updatedAt = System.currentTimeMillis()
                     )
                 )
                 RamblePolishWorker.enqueue(context, existing.id)
+                RambleTasksWidgetProvider.refreshAll(context)
                 SaveAndPolishFeedback.QueuedForRetry(existing.id, outcome.message)
             }
 
             is AiPolishOutcome.PermanentFailure -> {
-                val localFallback = LocalTranscriptCleaner.cleanAndFormat(existing.rawTranscript, targetMode)
+                val latest = dao.getNoteById(existing.id) ?: return SaveAndPolishFeedback.LocalFallbackWithError(existing.id, outcome.message)
+                val localFallback = LocalTranscriptCleaner.cleanAndFormat(latest.rawTranscript, targetMode)
                 dao.update(
-                    existing.copy(
+                    latest.copy(
                         modeKey = targetModeKey,
                         statusKey = PolishStatus.RAW_LOCAL.key,
                         statusDetail = outcome.message,
-                        formattedBody = if (existing.formattedBody.isBlank()) localFallback.formattedBody else existing.formattedBody,
-                        tagsJson = if (existing.parseTags().isEmpty()) {
+                        formattedBody = if (latest.formattedBody.isBlank()) localFallback.formattedBody else latest.formattedBody,
+                        tagsJson = if (latest.parseTags().isEmpty()) {
                             RambleNoteEntity.encodeStringList(localFallback.tags)
                         } else {
-                            existing.tagsJson
+                            latest.tagsJson
                         },
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+                RambleTasksWidgetProvider.refreshAll(context)
                 SaveAndPolishFeedback.LocalFallbackWithError(existing.id, outcome.message)
             }
         }
@@ -1112,8 +1225,11 @@ class RambleRepository(
         val clean = taskText.trim()
         if (clean.isBlank()) return
         val cleanDue = dueHint.trim()
-        val all = dao.observeAllNotes().first()
-        val quickNote = all.firstOrNull { !it.isArchived && !it.isTrashed && it.title == QUICK_TASKS_NOTE_TITLE }
+        val activeNotebookId = quotaPreferences.currentState().activeNotebookId
+        val activeNotes = dao.getActiveNotesOnce()
+        val quickNote = activeNotes.firstOrNull {
+            it.title == QUICK_TASKS_NOTE_TITLE && it.notebookId == activeNotebookId
+        }
         if (quickNote != null) {
             val tasks = quickNote.parseTasks() + clean
             val metaMap = quickNote.parseTaskMetaMap().toMutableMap()
@@ -1124,7 +1240,7 @@ class RambleRepository(
             val body = tasks.joinToString("\n") { "☐ $it" }
             dao.update(
                 quickNote.copy(
-                    tasksJson = RambleNoteEntity.encodeStringList(tasks),
+                    tasksJson = RambleNoteEntity.encodeIndexedStringList(tasks),
                     taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(metaMap),
                     formattedBody = body,
                     updatedAt = System.currentTimeMillis()
@@ -1144,10 +1260,11 @@ class RambleRepository(
                     statusDetail = "Manual Action Inbox list",
                     rawTranscript = clean,
                     formattedBody = "☐ $clean",
-                    tasksJson = RambleNoteEntity.encodeStringList(listOf(clean)),
+                    tasksJson = RambleNoteEntity.encodeIndexedStringList(listOf(clean)),
                     taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(metaMap),
                     tagsJson = RambleNoteEntity.encodeStringList(listOf("Tasks")),
-                    modelUsed = "Manual Action"
+                    modelUsed = "Manual Action",
+                    notebookId = activeNotebookId
                 )
             )
         }
@@ -1172,11 +1289,12 @@ class RambleRepository(
         }
         dao.update(
             note.copy(
-                tasksJson = RambleNoteEntity.encodeStringList(tasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(tasks),
                 taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(metaMap),
                 updatedAt = System.currentTimeMillis()
             )
         )
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun editTask(
@@ -1201,11 +1319,12 @@ class RambleRepository(
         }
         dao.update(
             note.copy(
-                tasksJson = RambleNoteEntity.encodeStringList(tasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(tasks),
                 taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(metaMap),
                 updatedAt = System.currentTimeMillis()
             )
         )
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun deleteTask(noteId: Long, taskIndex: Int) {
@@ -1223,11 +1342,17 @@ class RambleRepository(
                 else if (idx > taskIndex) put(idx - 1, meta)
             }
         }
-        TaskReminderWorker.cancel(context, noteId, taskIndex)
-        quotaPreferences.clearExpiredOrNoteTaskReminders(noteId, taskIndex)
+        val (cancelled, shifted, oldToCancel) = quotaPreferences.reIndexTaskRemindersAfterDeletion(noteId, taskIndex)
+        (cancelled + oldToCancel).forEach { idx -> TaskReminderWorker.cancel(context, noteId, idx) }
+        shifted.forEach { (newIdx, triggerAt) ->
+            val text = tasks.getOrNull(newIdx) ?: return@forEach
+            if (triggerAt > System.currentTimeMillis()) {
+                TaskReminderWorker.schedule(context, noteId, newIdx, text, note.title, triggerAt)
+            }
+        }
         dao.update(
             note.copy(
-                tasksJson = RambleNoteEntity.encodeStringList(tasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(tasks),
                 checkedTasksJson = RambleNoteEntity.encodeIntSet(reindexedChecked),
                 taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(reindexedMeta),
                 updatedAt = System.currentTimeMillis()
@@ -1237,7 +1362,7 @@ class RambleRepository(
     }
 
     suspend fun clearCompletedTasks(): Int {
-        val activeNotes = dao.observeAllNotes().first().filter { !it.isArchived && !it.isTrashed }
+        val activeNotes = dao.getActiveNotesOnce()
         var removedTotal = 0
         activeNotes.forEach { note ->
             val checked = note.parseCheckedIndices()
@@ -1246,19 +1371,31 @@ class RambleRepository(
                 val oldMeta = note.parseTaskMetaMap()
                 val remaining = mutableListOf<String>()
                 val newMeta = mutableMapOf<Int, TaskMeta>()
+                val removedIndices = mutableSetOf<Int>()
                 tasks.forEachIndexed { oldIdx, text ->
                     if (oldIdx !in checked) {
                         val newIdx = remaining.size
                         remaining.add(text)
                         oldMeta[oldIdx]?.let { newMeta[newIdx] = it }
+                    } else {
+                        removedIndices.add(oldIdx)
                     }
                 }
                 val removedHere = tasks.size - remaining.size
                 if (removedHere > 0) {
                     removedTotal += removedHere
+                    val (cancelled, shifted, oldToCancel) =
+                        quotaPreferences.clearTaskRemindersAfterIndices(note.id, removedIndices)
+                    (cancelled + oldToCancel).forEach { idx -> TaskReminderWorker.cancel(context, note.id, idx) }
+                    shifted.forEach { (newIdx, triggerAt) ->
+                        val text = remaining.getOrNull(newIdx) ?: return@forEach
+                        if (triggerAt > System.currentTimeMillis()) {
+                            TaskReminderWorker.schedule(context, note.id, newIdx, text, note.title, triggerAt)
+                        }
+                    }
                     dao.update(
                         note.copy(
-                            tasksJson = RambleNoteEntity.encodeStringList(remaining),
+                            tasksJson = RambleNoteEntity.encodeIndexedStringList(remaining),
                             checkedTasksJson = "[]",
                             taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(newMeta),
                             updatedAt = System.currentTimeMillis()
@@ -1266,6 +1403,9 @@ class RambleRepository(
                     )
                 }
             }
+        }
+        if (removedTotal > 0) {
+            RambleTasksWidgetProvider.refreshAll(context)
         }
         return removedTotal
     }
@@ -1280,6 +1420,7 @@ class RambleRepository(
 
     suspend fun setArchived(noteId: Long, archived: Boolean) {
         dao.setArchived(noteId, archived)
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun updateNoteTags(noteId: Long, tags: List<String>) {
@@ -1288,7 +1429,7 @@ class RambleRepository(
             .map { raw -> raw.replace("#", "").trim() }
             .filter { it.isNotBlank() }
             .map { it.replaceFirstChar { ch -> ch.uppercase() } }
-            .distinctBy { it.lowercase() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
             .take(8)
         dao.update(
             note.copy(
@@ -1313,11 +1454,11 @@ class RambleRepository(
     }
 
     suspend fun renameTagGlobally(oldTag: String, newTag: String): Int {
-        val oldKey = oldTag.replace("#", "").trim().lowercase()
+        val oldKey = oldTag.replace("#", "").trim().lowercase(Locale.ROOT)
         val cleanedNew = newTag.replace("#", "").trim()
             .replaceFirstChar { ch -> ch.uppercase() }
         if (oldKey.isBlank() || cleanedNew.isBlank()) return 0
-        val all = dao.observeAllNotes().first().filter { !it.isTrashed }
+        val all = dao.getAllNotesOnce().filter { !it.isTrashed }
         val now = System.currentTimeMillis()
         var updated = 0
         all.forEach { note ->
@@ -1325,7 +1466,7 @@ class RambleRepository(
             if (currentTags.any { it.equals(oldKey, ignoreCase = true) }) {
                 val replaced = currentTags
                     .map { if (it.equals(oldKey, ignoreCase = true)) cleanedNew else it }
-                    .distinctBy { it.lowercase() }
+                    .distinctBy { it.lowercase(Locale.ROOT) }
                 dao.update(
                     note.copy(
                         tagsJson = RambleNoteEntity.encodeStringList(replaced),
@@ -1339,9 +1480,9 @@ class RambleRepository(
     }
 
     suspend fun deleteTagGlobally(tag: String): Int {
-        val targetKey = tag.replace("#", "").trim().lowercase()
+        val targetKey = tag.replace("#", "").trim().lowercase(Locale.ROOT)
         if (targetKey.isBlank()) return 0
-        val all = dao.observeAllNotes().first().filter { !it.isTrashed }
+        val all = dao.getAllNotesOnce().filter { !it.isTrashed }
         val now = System.currentTimeMillis()
         var updated = 0
         all.forEach { note ->
@@ -1362,14 +1503,28 @@ class RambleRepository(
 
     suspend fun updateNoteTranscriptAndBody(noteId: Long, newTitle: String, newTranscript: String) {
         val note = dao.getNoteById(noteId) ?: return
-        val cleaned = LocalTranscriptCleaner.cleanAndFormat(newTranscript, note.mode)
+        val trimmedTitle = newTitle.trim()
+        val trimmedTranscript = newTranscript.trim()
+        if (trimmedTranscript == note.rawTranscript.trim()) {
+            // Title-only edit: preserve polished body, bullets, tasks, calendar, email & socialPost
+            dao.update(
+                note.copy(
+                    title = trimmedTitle.ifBlank { note.title },
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            RambleTasksWidgetProvider.refreshAll(context)
+            return
+        }
+        val cleaned = LocalTranscriptCleaner.cleanAndFormat(trimmedTranscript, note.mode)
         dao.update(
             note.copy(
-                title = newTitle.trim().ifBlank { cleaned.title },
-                rawTranscript = newTranscript.trim(),
+                title = trimmedTitle.ifBlank { cleaned.title },
+                rawTranscript = trimmedTranscript,
                 formattedBody = cleaned.formattedBody,
                 bulletsJson = RambleNoteEntity.encodeStringList(cleaned.bullets),
-                tasksJson = RambleNoteEntity.encodeStringList(cleaned.tasks),
+                tasksJson = RambleNoteEntity.encodeIndexedStringList(cleaned.tasks),
+                checkedTasksJson = "[]",
                 taskMetaJson = RambleNoteEntity.encodeTaskMetaMap(cleaned.taskMeta),
                 tagsJson = if (note.parseTags().isEmpty()) {
                     RambleNoteEntity.encodeStringList(cleaned.tags)
@@ -1379,43 +1534,61 @@ class RambleRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        RambleTasksWidgetProvider.refreshAll(context)
+    }
+
+    private suspend fun cancelAllRemindersForNote(note: RambleNoteEntity) {
+        val count = note.parseTasks().size
+        for (i in 0 until count) {
+            TaskReminderWorker.cancel(context, note.id, i)
+        }
+        quotaPreferences.clearExpiredOrNoteTaskReminders(note.id, null)
     }
 
     suspend fun softDeleteNote(noteId: Long) {
+        dao.getNoteById(noteId)?.let { cancelAllRemindersForNote(it) }
         dao.setDeletedAt(noteId, System.currentTimeMillis())
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun restoreFromTrash(noteId: Long) {
         dao.setDeletedAt(noteId, null)
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun permanentlyDeleteNote(note: RambleNoteEntity) = withContext(Dispatchers.IO) {
-        note.audioFilePath?.let { path ->
-            runCatching { File(path).delete() }
-        }
-        note.photoFilePath?.let { path ->
-            runCatching { File(path).delete() }
-        }
+        cancelAllRemindersForNote(note)
+        deleteFileSafely(note.audioFilePath)
+        deleteFileSafely(note.photoFilePath)
         dao.deleteById(note.id)
+        RambleTasksWidgetProvider.refreshAll(context)
     }
 
     suspend fun emptyTrash(): Int = withContext(Dispatchers.IO) {
-        val trashed = dao.observeAllNotes().first().filter { it.isTrashed }
+        val trashed = dao.getTrashedNotesOnce()
         trashed.forEach { note ->
-            note.audioFilePath?.let { path -> runCatching { File(path).delete() } }
-            note.photoFilePath?.let { path -> runCatching { File(path).delete() } }
+            cancelAllRemindersForNote(note)
+            deleteFileSafely(note.audioFilePath)
+            deleteFileSafely(note.photoFilePath)
             dao.deleteById(note.id)
+        }
+        if (trashed.isNotEmpty()) {
+            RambleTasksWidgetProvider.refreshAll(context)
         }
         trashed.size
     }
 
     suspend fun purgeExpiredTrash(retentionDays: Int = 30): Int = withContext(Dispatchers.IO) {
         val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60L * 60L * 1000L
-        val expired = dao.observeAllNotes().first().filter { (it.deletedAt ?: Long.MAX_VALUE) < cutoff }
+        val expired = dao.getTrashedNotesOnce().filter { (it.deletedAt ?: Long.MAX_VALUE) < cutoff }
         expired.forEach { note ->
-            note.audioFilePath?.let { path -> runCatching { File(path).delete() } }
-            note.photoFilePath?.let { path -> runCatching { File(path).delete() } }
+            cancelAllRemindersForNote(note)
+            deleteFileSafely(note.audioFilePath)
+            deleteFileSafely(note.photoFilePath)
             dao.deleteById(note.id)
+        }
+        if (expired.isNotEmpty()) {
+            RambleTasksWidgetProvider.refreshAll(context)
         }
         expired.size
     }

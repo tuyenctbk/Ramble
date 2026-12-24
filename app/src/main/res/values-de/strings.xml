@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Textgröße</string>
     <string name="onboarding_autofiling_title">Auto-Ablage</string>
     <string name="onboarding_autofiling_sub">Sortiert in Arbeit, Privat oder Ideen.</string>
-    <string name="onboarding_starter_title">Beispielnotiz anlegen</string>
-    <string name="onboarding_starter_sub">Checklisten und Vorlesen direkt testen.</string>
     <string name="typed_dialog_title">Notiz tippen oder einfügen</string>
     <string name="typed_dialog_body">Ideal in ruhigen Räumen. Macht Rohtext zu klaren Notizen und Aufgaben.</string>
     <string name="typed_dialog_hint">z. B. Morgen 14 Uhr mit Alex treffen, Sarah mailen, Kaffee kaufen…</string>

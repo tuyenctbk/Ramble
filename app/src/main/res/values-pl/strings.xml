@@ -99,8 +99,6 @@
     <string name="onboarding_reading_size">Rozmiar tekstu</string>
     <string name="onboarding_autofiling_title">Auto-sortowanie</string>
     <string name="onboarding_autofiling_sub">Segreguje notatki na Praca, Prywatne lub Pomysły.</string>
-    <string name="onboarding_starter_title">Dodaj przykładową notatkę</string>
-    <string name="onboarding_starter_sub">Wypróbuj listy i czytanie na głos od razu.</string>
     <string name="typed_dialog_title">Wpisz lub wklej</string>
     <string name="typed_dialog_body">Świetne w cichych miejscach. Zamienia szkic w czyste notatki i zadania.</string>
     <string name="typed_dialog_hint">np. Jutro o 14 spotkanie z Alexem, mail do Sary, kupić kawę…</string>

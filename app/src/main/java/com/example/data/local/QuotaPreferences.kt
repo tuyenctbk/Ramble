@@ -14,10 +14,16 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 private val Context.ramblePrefsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "ramble_quota_prefs"
+)
+
+data class BackupPreferencesRestoreResult(
+    val addedModes: Int,
+    val notebookIdRemap: Map<String, String> = emptyMap()
 )
 
 data class CustomOutputMode(
@@ -116,6 +122,7 @@ data class ReminderTimePreset(
 )
 
 data class QuotaState(
+    val isLoaded: Boolean = false,
     val monthlyFreeLimit: Int = DEFAULT_MONTHLY_FREE_LIMIT,
     val monthlyUsed: Int = 0,
     val bonusPackCredits: Int = 0,
@@ -177,14 +184,18 @@ data class QuotaState(
                 else -> dailyReminderHour
             }
             val amPm = if (dailyReminderHour < 12) "AM" else "PM"
-            String.format("%d:%02d %s", h12, dailyReminderMinute, amPm)
+            String.format(Locale.US, "%d:%02d %s", h12, dailyReminderMinute, amPm)
         }
 
     val effectiveFreeRemaining: Int
         get() = if (simulateFreeTierExceeded) 0 else (monthlyFreeLimit - monthlyUsed).coerceAtLeast(0)
 
     val totalRemainingCredits: Int
-        get() = effectiveFreeRemaining + bonusGraceCredits + bonusPackCredits
+        get() = if (simulateFreeTierExceeded && !byokActive) {
+            0
+        } else {
+            effectiveFreeRemaining + bonusGraceCredits + bonusPackCredits
+        }
 
     val usagePercent: Int
         get() = if (simulateFreeTierExceeded) 100
@@ -316,6 +327,7 @@ class QuotaPreferences(private val context: Context) {
         }
 
         QuotaState(
+            isLoaded = true,
             monthlyUsed = used,
             bonusPackCredits = prefs[Keys.BONUS_PACK_CREDITS] ?: 0,
             referralClaimed = prefs[Keys.REFERRAL_CLAIMED] ?: false,
@@ -359,12 +371,17 @@ class QuotaPreferences(private val context: Context) {
             val currentUsed = if (isNewMonth) 0 else (prefs[Keys.MONTHLY_USED] ?: 0)
             val currentGrace = if (isNewMonth) 0 else (prefs[Keys.BONUS_GRACE_CREDITS] ?: 0)
             if (isNewMonth) {
+                prefs[Keys.MONTHLY_USED] = 0
                 prefs[Keys.GRACE_CLAIMED] = false
                 prefs[Keys.BONUS_GRACE_CREDITS] = 0
             }
             prefs[Keys.MONTH_KEY] = nowMonth
             val simulated = prefs[Keys.SIMULATE_EXCEEDED] ?: false
-            val freeLeft = if (simulated) 0 else (QuotaState.DEFAULT_MONTHLY_FREE_LIMIT - currentUsed).coerceAtLeast(0)
+            if (simulated) {
+                // Never burn real grace or bonus credits while previewing Free Limit mode.
+                return@edit
+            }
+            val freeLeft = (QuotaState.DEFAULT_MONTHLY_FREE_LIMIT - currentUsed).coerceAtLeast(0)
             if (freeLeft > 0) {
                 prefs[Keys.MONTHLY_USED] = currentUsed + 1
             } else if (currentGrace > 0) {
@@ -389,11 +406,18 @@ class QuotaPreferences(private val context: Context) {
         var granted = false
         context.ramblePrefsDataStore.edit { prefs ->
             val storedMonth = prefs[Keys.MONTH_KEY] ?: nowMonth
-            val alreadyClaimed = if (storedMonth != nowMonth) false else (prefs[Keys.GRACE_CLAIMED] ?: false)
+            val isNewMonth = storedMonth != nowMonth
+            if (isNewMonth) {
+                prefs[Keys.MONTHLY_USED] = 0
+                prefs[Keys.GRACE_CLAIMED] = false
+                prefs[Keys.BONUS_GRACE_CREDITS] = 0
+                prefs[Keys.MONTH_KEY] = nowMonth
+            }
+            val alreadyClaimed = if (isNewMonth) false else (prefs[Keys.GRACE_CLAIMED] ?: false)
             if (!alreadyClaimed) {
                 prefs[Keys.MONTH_KEY] = nowMonth
                 prefs[Keys.GRACE_CLAIMED] = true
-                val existingGrace = if (storedMonth != nowMonth) 0 else (prefs[Keys.BONUS_GRACE_CREDITS] ?: 0)
+                val existingGrace = if (isNewMonth) 0 else (prefs[Keys.BONUS_GRACE_CREDITS] ?: 0)
                 prefs[Keys.BONUS_GRACE_CREDITS] = existingGrace + amount
                 granted = true
             }
@@ -441,6 +465,14 @@ class QuotaPreferences(private val context: Context) {
             prefs[Keys.CUSTOM_MODES_JSON] = encodeCustomModes(updated)
             if (prefs[Keys.SELECTED_CUSTOM_MODE_ID] == customModeId) {
                 prefs.remove(Keys.SELECTED_CUSTOM_MODE_ID)
+            }
+            val currentNotebooks = prefs[Keys.NOTEBOOKS_JSON]?.let { decodeNotebooks(it) }
+                ?: RambleNotebook.DEFAULT_STARTERS
+            if (currentNotebooks.any { it.defaultCustomModeId == customModeId }) {
+                val cleanedNotebooks = currentNotebooks.map { nb ->
+                    if (nb.defaultCustomModeId == customModeId) nb.copy(defaultCustomModeId = null) else nb
+                }
+                prefs[Keys.NOTEBOOKS_JSON] = encodeNotebooks(cleanedNotebooks)
             }
         }
     }
@@ -607,6 +639,75 @@ class QuotaPreferences(private val context: Context) {
         }
     }
 
+    suspend fun reIndexTaskRemindersAfterDeletion(
+        noteId: Long,
+        deletedIndex: Int
+    ): Triple<List<Int>, List<Pair<Int, Long>>, List<Int>> {
+        val cancelledIndices = mutableListOf<Int>()
+        val shifted = mutableListOf<Pair<Int, Long>>()
+        val oldIndicesToCancel = mutableListOf<Int>()
+        val prefix = "${noteId}:"
+        context.ramblePrefsDataStore.edit { prefs ->
+            val current = decodeTaskReminders(prefs[Keys.TASK_REMINDERS_JSON].orEmpty())
+            val updated = mutableMapOf<String, Long>()
+            current.forEach { (key, triggerAt) ->
+                if (!key.startsWith(prefix)) {
+                    updated[key] = triggerAt
+                } else {
+                    val idx = key.removePrefix(prefix).toIntOrNull() ?: return@forEach
+                    when {
+                        idx < deletedIndex -> updated[key] = triggerAt
+                        idx == deletedIndex -> cancelledIndices.add(idx)
+                        else -> {
+                            val newIdx = idx - 1
+                            oldIndicesToCancel.add(idx)
+                            shifted.add(newIdx to triggerAt)
+                            updated[taskReminderKey(noteId, newIdx)] = triggerAt
+                        }
+                    }
+                }
+            }
+            prefs[Keys.TASK_REMINDERS_JSON] = encodeTaskReminders(updated)
+        }
+        return Triple(cancelledIndices, shifted, oldIndicesToCancel)
+    }
+
+    suspend fun clearTaskRemindersAfterIndices(
+        noteId: Long,
+        removedIndices: Set<Int>
+    ): Triple<List<Int>, List<Pair<Int, Long>>, List<Int>> {
+        val cancelledIndices = mutableListOf<Int>()
+        val shifted = mutableListOf<Pair<Int, Long>>()
+        val oldIndicesToCancel = mutableListOf<Int>()
+        val prefix = "${noteId}:"
+        context.ramblePrefsDataStore.edit { prefs ->
+            val current = decodeTaskReminders(prefs[Keys.TASK_REMINDERS_JSON].orEmpty())
+            val updated = mutableMapOf<String, Long>()
+            current.forEach { (key, triggerAt) ->
+                if (!key.startsWith(prefix)) {
+                    updated[key] = triggerAt
+                } else {
+                    val idx = key.removePrefix(prefix).toIntOrNull() ?: return@forEach
+                    if (idx in removedIndices) {
+                        cancelledIndices.add(idx)
+                    } else {
+                        val shiftBy = removedIndices.count { it < idx }
+                        if (shiftBy == 0) {
+                            updated[key] = triggerAt
+                        } else {
+                            val newIdx = idx - shiftBy
+                            oldIndicesToCancel.add(idx)
+                            shifted.add(newIdx to triggerAt)
+                            updated[taskReminderKey(noteId, newIdx)] = triggerAt
+                        }
+                    }
+                }
+            }
+            prefs[Keys.TASK_REMINDERS_JSON] = encodeTaskReminders(updated)
+        }
+        return Triple(cancelledIndices, shifted, oldIndicesToCancel)
+    }
+
     suspend fun setSimulateFreeTierExceeded(enabled: Boolean) {
         context.ramblePrefsDataStore.edit { prefs ->
             prefs[Keys.SIMULATE_EXCEEDED] = enabled
@@ -623,13 +724,17 @@ class QuotaPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveByokKey(rawApiKey: String) {
+    suspend fun saveByokKey(rawApiKey: String): Boolean {
         val trimmed = rawApiKey.trim()
         val encrypted = if (trimmed.isNotEmpty()) SecureKeyStore.encrypt(trimmed) else ""
+        if (trimmed.isNotEmpty() && encrypted.isBlank()) {
+            return false
+        }
         context.ramblePrefsDataStore.edit { prefs ->
             prefs[Keys.BYOK_KEY_ENCRYPTED] = encrypted
             prefs[Keys.BYOK_ENABLED] = encrypted.isNotBlank()
         }
+        return true
     }
 
     suspend fun setByokEnabled(enabled: Boolean) {
@@ -655,16 +760,20 @@ class QuotaPreferences(private val context: Context) {
         dailyReminderEnabled: Boolean?,
         dailyReminderHour: Int?,
         dailyReminderMinute: Int?
-    ): Int {
+    ): BackupPreferencesRestoreResult {
         var addedModes = 0
+        val notebookIdRemap = mutableMapOf<String, String>()
         context.ramblePrefsDataStore.edit { prefs ->
             if (restoredCustomModes.isNotEmpty()) {
                 val existing = decodeCustomModes(prefs[Keys.CUSTOM_MODES_JSON].orEmpty()).toMutableList()
-                val existingKeys = existing.map { it.name.lowercase() }.toMutableSet()
+                val existingIds = existing.map { it.id }.toMutableSet()
+                val existingNames = existing.map { it.name.lowercase(Locale.ROOT) }.toMutableSet()
                 restoredCustomModes.forEach { candidate ->
-                    if (candidate.name.lowercase() !in existingKeys) {
+                    val nameKey = candidate.name.lowercase(Locale.ROOT)
+                    if (candidate.id !in existingIds && nameKey !in existingNames) {
                         existing.add(candidate)
-                        existingKeys.add(candidate.name.lowercase())
+                        existingIds.add(candidate.id)
+                        existingNames.add(nameKey)
                         addedModes++
                     }
                 }
@@ -674,12 +783,18 @@ class QuotaPreferences(private val context: Context) {
                 val existingNb = (prefs[Keys.NOTEBOOKS_JSON]?.let { decodeNotebooks(it) }
                     ?: RambleNotebook.DEFAULT_STARTERS).toMutableList()
                 val existingIds = existingNb.map { it.id }.toMutableSet()
-                val existingNames = existingNb.map { it.name.lowercase() }.toMutableSet()
+                val existingByName = existingNb.associateBy { it.name.lowercase(Locale.ROOT) }.toMutableMap()
                 restoredNotebooks.forEach { nb ->
-                    if (nb.id !in existingIds && nb.name.lowercase() !in existingNames) {
-                        existingNb.add(nb)
-                        existingIds.add(nb.id)
-                        existingNames.add(nb.name.lowercase())
+                    val nameKey = nb.name.lowercase(Locale.ROOT)
+                    val byName = existingByName[nameKey]
+                    when {
+                        nb.id in existingIds -> Unit
+                        byName != null -> notebookIdRemap[nb.id] = byName.id
+                        else -> {
+                            existingNb.add(nb)
+                            existingIds.add(nb.id)
+                            existingByName[nameKey] = nb
+                        }
                     }
                 }
                 prefs[Keys.NOTEBOOKS_JSON] = encodeNotebooks(existingNb)
@@ -706,7 +821,10 @@ class QuotaPreferences(private val context: Context) {
                 prefs[Keys.DAILY_REMINDER_MINUTE] = dailyReminderMinute.coerceIn(0, 59)
             }
         }
-        return addedModes
+        return BackupPreferencesRestoreResult(
+            addedModes = addedModes,
+            notebookIdRemap = notebookIdRemap
+        )
     }
 
     suspend fun readDecryptedByokKey(): String {

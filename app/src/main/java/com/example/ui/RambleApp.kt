@@ -32,10 +32,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,8 +48,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -62,8 +67,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Label
-import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
@@ -100,10 +103,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -175,10 +180,11 @@ fun RambleApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var isBiometricUnlocked by remember { mutableStateOf(false) }
+    var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
     var biometricStatusMessage by remember { mutableStateOf<String?>(null) }
     var showManageTagsDialog by remember { mutableStateOf(false) }
     var showBulkMoveDialog by remember { mutableStateOf(false) }
+    val isAppLocked = state.quotaState.biometricLockEnabled && !isBiometricUnlocked
 
     fun triggerBiometricUnlock() {
         biometricStatusMessage = null
@@ -216,7 +222,8 @@ fun RambleApp(
 
     DisposableEffect(lifecycleOwner, state.quotaState.biometricLockEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && state.quotaState.biometricLockEnabled) {
+            val changingConfigs = (context as? Activity)?.isChangingConfigurations == true
+            if (event == Lifecycle.Event.ON_STOP && state.quotaState.biometricLockEnabled && !changingConfigs) {
                 isBiometricUnlocked = false
             }
         }
@@ -488,15 +495,16 @@ fun RambleApp(
         }
     }
 
-    LaunchedEffect(quickRecordTrigger) {
-        if (quickRecordTrigger > 0) {
+    LaunchedEffect(quickRecordTrigger, isAppLocked) {
+        if (quickRecordTrigger > 0 && !isAppLocked) {
             onQuickRecordConsumed()
             requestMicAndStartRecording()
         }
     }
 
-    LaunchedEffect(incomingEvent) {
+    LaunchedEffect(incomingEvent, isAppLocked) {
         val event = incomingEvent ?: return@LaunchedEffect
+        if (isAppLocked) return@LaunchedEffect
         onIncomingEventConsumed()
         when (event) {
             is IncomingAppEvent.SharedAudio -> viewModel.importAudioUri(event.uri)
@@ -553,7 +561,7 @@ fun RambleApp(
                     isSearchActive = state.isSearchActive,
                     searchQuery = state.searchQuery,
                     searchFilters = state.searchFilters,
-                    filteredResultCount = state.filteredNotes.size,
+                    filteredResultCount = if (state.selectedTab == AppTab.TASKS) state.filteredTasks.size else state.filteredNotes.size,
                     onSelectTab = { viewModel.selectTab(it) },
                     onSearchToggle = { viewModel.toggleSearch(it) },
                     onSearchQueryChange = { viewModel.updateSearchQuery(it) },
@@ -572,44 +580,50 @@ fun RambleApp(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (state.isSelectionMode) {
-                        MergeSelectionDock(
-                            selectedCount = state.selectedNoteIds.size,
-                            customModes = state.quotaState.customModes,
-                            onMergeMode = { mode -> viewModel.mergeSelectedNotes(mode) },
-                            onMergeCustomMode = { custom -> viewModel.mergeSelectedNotes(OutputMode.BULLETS, custom) },
-                            onBulkMoveToWorkspace = { showBulkMoveDialog = true },
-                            onClearSelection = { viewModel.clearSelection() },
-                            modifier = Modifier.widthIn(max = 720.dp)
-                        )
-                    } else {
-                        RecordDock(
-                            selectedMode = state.quotaState.selectedMode,
-                            selectedCustomModeId = state.quotaState.selectedCustomModeId,
-                            customModes = state.quotaState.customModes,
-                            activeModeLabel = state.quotaState.activeModeDisplayLabel,
-                            recordingState = state.recordingState,
-                            isOutOfCredits = state.quotaState.isOutOfCredits,
-                            speakerLabelsEnabled = state.quotaState.speakerLabelsEnabled,
-                            appendTargetNoteTitle = state.appendTargetNoteTitle,
-                            activeGuidedPrompt = state.activeGuidedPrompt,
-                            onOpenGuidedPrompts = { viewModel.setGuidedPromptsSheetVisible(true) },
-                            onClearGuidedPrompt = { viewModel.clearGuidedPrompt() },
-                            onSelectMode = { viewModel.selectOutputMode(it) },
-                            onSelectCustomMode = { viewModel.selectCustomMode(it) },
-                            onOpenCreateCustomMode = { viewModel.setCustomModeDialogVisible(true) },
-                            onToggleSpeakerLabels = { viewModel.setSpeakerLabelsEnabled(it) },
-                            onOpenWalkMode = { viewModel.setWalkModeVisible(true) },
-                            onStartRecord = { requestMicAndStartRecording() },
-                            onPauseRecord = { viewModel.pauseRecording() },
-                            onResumeRecord = { viewModel.resumeRecording() },
-                            onDropBookmark = { viewModel.dropRecordingBookmark() },
-                            onStopRecord = { viewModel.stopRecording() },
-                            onCancelRecord = { viewModel.cancelRecording() },
-                            onStartFreeDictation = { launchFreeDictation() },
-                            onOpenTypedRamble = { viewModel.setTypedRambleDialogVisible(true) },
-                            modifier = Modifier.widthIn(max = 720.dp)
-                        )
+                    AnimatedContent(
+                        targetState = state.isSelectionMode && state.selectedTab == AppTab.FEED,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "bottom_dock_switch"
+                    ) { showMergeDock ->
+                        if (showMergeDock) {
+                            MergeSelectionDock(
+                                selectedCount = state.selectedNoteIds.size,
+                                customModes = state.quotaState.customModes,
+                                onMergeMode = { mode -> viewModel.mergeSelectedNotes(mode) },
+                                onMergeCustomMode = { custom -> viewModel.mergeSelectedNotes(OutputMode.BULLETS, custom) },
+                                onBulkMoveToWorkspace = { showBulkMoveDialog = true },
+                                onClearSelection = { viewModel.clearSelection() },
+                                modifier = Modifier.widthIn(max = 720.dp)
+                            )
+                        } else {
+                            RecordDock(
+                                selectedMode = state.quotaState.selectedMode,
+                                selectedCustomModeId = state.quotaState.selectedCustomModeId,
+                                customModes = state.quotaState.customModes,
+                                activeModeLabel = state.quotaState.activeModeDisplayLabel,
+                                recordingState = state.recordingState,
+                                isOutOfCredits = state.quotaState.isOutOfCredits,
+                                speakerLabelsEnabled = state.quotaState.speakerLabelsEnabled,
+                                appendTargetNoteTitle = state.appendTargetNoteTitle,
+                                activeGuidedPrompt = state.activeGuidedPrompt,
+                                onOpenGuidedPrompts = { viewModel.setGuidedPromptsSheetVisible(true) },
+                                onClearGuidedPrompt = { viewModel.clearGuidedPrompt() },
+                                onSelectMode = { viewModel.selectOutputMode(it) },
+                                onSelectCustomMode = { viewModel.selectCustomMode(it) },
+                                onOpenCreateCustomMode = { viewModel.setCustomModeDialogVisible(true) },
+                                onToggleSpeakerLabels = { viewModel.setSpeakerLabelsEnabled(it) },
+                                onOpenWalkMode = { viewModel.setWalkModeVisible(true) },
+                                onStartRecord = { requestMicAndStartRecording() },
+                                onPauseRecord = { viewModel.pauseRecording() },
+                                onResumeRecord = { viewModel.resumeRecording() },
+                                onDropBookmark = { viewModel.dropRecordingBookmark() },
+                                onStopRecord = { viewModel.stopRecording() },
+                                onCancelRecord = { viewModel.cancelRecording() },
+                                onStartFreeDictation = { launchFreeDictation() },
+                                onOpenTypedRamble = { viewModel.setTypedRambleDialogVisible(true) },
+                                modifier = Modifier.widthIn(max = 720.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -738,6 +752,13 @@ fun RambleApp(
                         Column(modifier = Modifier.fillMaxSize()) {
                         when (activeTab) {
                             AppTab.TASKS -> {
+                            WorkspaceSwitcherStrip(
+                                notebooks = state.quotaState.notebooks,
+                                activeNotebookId = state.quotaState.activeNotebookId,
+                                notebookCounts = state.notebookCounts,
+                                onSelectNotebook = { viewModel.selectNotebook(it) },
+                                onManageNotebooks = { viewModel.setNotebooksDialogVisible(true) }
+                            )
                             ActionInboxView(
                                 tasks = state.filteredTasks,
                                 openTaskCount = state.openTaskCount,
@@ -876,11 +897,17 @@ fun RambleApp(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
-                                    if (!state.searchFilters.isEmpty || state.quotaState.activeNotebookId != null) {
+                                    val hasResettableFilter = state.searchQuery.isNotBlank() ||
+                                        !state.searchFilters.isEmpty ||
+                                        state.quotaState.activeNotebookId != null ||
+                                        state.feedFilter != FeedFilter.All
+                                    if (hasResettableFilter) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         OutlinedButton(
                                             onClick = {
+                                                viewModel.updateSearchQuery("")
                                                 viewModel.clearSearchFilters()
+                                                viewModel.selectFeedFilter(FeedFilter.All)
                                                 if (state.quotaState.activeNotebookId != null) {
                                                     viewModel.selectNotebook(null)
                                                 }
@@ -1018,29 +1045,27 @@ fun RambleApp(
                                         key = { it.id }
                                     ) { note ->
                                         val swipeEnabled = !state.isSelectionMode && !note.isTrashed
-                                        val dismissState = rememberSwipeToDismissBoxState(
-                                            confirmValueChange = { target ->
-                                                if (!swipeEnabled) return@rememberSwipeToDismissBoxState false
-                                                when (target) {
-                                                    SwipeToDismissBoxValue.StartToEnd -> {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        viewModel.togglePinNote(note)
-                                                        false
-                                                    }
-                                                    SwipeToDismissBoxValue.EndToStart -> {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        viewModel.toggleArchiveNote(note)
-                                                        true
-                                                    }
-                                                    SwipeToDismissBoxValue.Settled -> false
-                                                }
-                                            }
-                                        )
+                                        val dismissState = rememberSwipeToDismissBoxState()
 
                                         SwipeToDismissBox(
                                             state = dismissState,
                                             enableDismissFromStartToEnd = swipeEnabled,
                                             enableDismissFromEndToStart = swipeEnabled,
+                                            onDismiss = { target ->
+                                                if (!swipeEnabled) return@SwipeToDismissBox
+                                                when (target) {
+                                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.togglePinNote(note)
+                                                        coroutineScope.launch { dismissState.reset() }
+                                                    }
+                                                    SwipeToDismissBoxValue.EndToStart -> {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.toggleArchiveNote(note)
+                                                    }
+                                                    SwipeToDismissBoxValue.Settled -> Unit
+                                                }
+                                            },
                                             modifier = Modifier.animateItem(),
                                             backgroundContent = {
                                                 SwipeActionBackground(
@@ -1284,7 +1309,7 @@ fun RambleApp(
         }
 
         val detailNote = state.selectedDetailNote
-        if (!isExpandedTablet && detailNote != null) {
+        if (!isAppLocked && !isExpandedTablet && detailNote != null) {
             val detailRelatedNotes = remember(detailNote.id, state.notes) {
                 RambleAnalytics.findRelatedNotes(detailNote, state.notes)
             }
@@ -1366,7 +1391,7 @@ fun RambleApp(
             )
         }
 
-        if (state.showWalkMode) {
+        if (!isAppLocked && state.showWalkMode) {
             WalkModeOverlay(
                 recordingState = state.recordingState,
                 activeModeLabel = state.quotaState.activeModeDisplayLabel,
@@ -1386,7 +1411,7 @@ fun RambleApp(
             )
         }
 
-        if (state.quotaState.biometricLockEnabled && !isBiometricUnlocked) {
+        if (isAppLocked) {
             BiometricLockOverlay(
                 statusMessage = biometricStatusMessage,
                 onUnlockClick = { triggerBiometricUnlock() }
@@ -1394,7 +1419,7 @@ fun RambleApp(
         }
     }
 
-    if (state.showMicPermissionRationale) {
+    if (!isAppLocked && state.showMicPermissionRationale) {
         AlertDialog(
             onDismissRequest = { viewModel.setMicRationaleVisible(false) },
             icon = {
@@ -1425,7 +1450,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showTypedRambleDialog) {
+    if (!isAppLocked && state.showTypedRambleDialog) {
         TypedRambleDialog(
             initialMode = state.quotaState.selectedMode,
             initialCustomModeId = state.quotaState.selectedCustomModeId,
@@ -1438,7 +1463,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showCustomModeDialog) {
+    if (!isAppLocked && state.showCustomModeDialog) {
         CustomModeDialog(
             existingCustomModes = state.quotaState.customModes,
             onDismiss = { viewModel.setCustomModeDialogVisible(false) },
@@ -1451,7 +1476,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showInsightsSheet) {
+    if (!isAppLocked && state.showInsightsSheet) {
         InsightsSheet(
             insightsState = state.insightsState,
             weeklyInsights = state.weeklyInsights,
@@ -1482,7 +1507,7 @@ fun RambleApp(
         )
     }
 
-    if (showEmptyTrashDialog) {
+    if (!isAppLocked && showEmptyTrashDialog) {
         AlertDialog(
             onDismissRequest = { showEmptyTrashDialog = false },
             icon = {
@@ -1519,7 +1544,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showPlansSheet) {
+    if (!isAppLocked && state.showPlansSheet) {
         val activeValueReceipt = remember(state.notes) {
             val active = state.notes.filter { !it.isTrashed }
             val taskCount = active.sumOf { it.parseTasks().size }
@@ -1555,11 +1580,19 @@ fun RambleApp(
             onSendTestReminder = { handleSendTestReminder() },
             onExportMarkdownVault = {
                 val dateStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                vaultExportLauncher.launch("ramble-vault-$dateStamp.md")
+                runCatching {
+                    vaultExportLauncher.launch("ramble-vault-$dateStamp.md")
+                }.onFailure {
+                    viewModel.postMessage("No file picker available to export notes.")
+                }
             },
             onExportJsonBackup = {
                 val dateStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                jsonBackupExportLauncher.launch("ramble-backup-$dateStamp.json")
+                runCatching {
+                    jsonBackupExportLauncher.launch("ramble-backup-$dateStamp.json")
+                }.onFailure {
+                    viewModel.postMessage("No file picker available to save backup.")
+                }
             },
             onRestoreJsonBackup = {
                 runCatching {
@@ -1585,7 +1618,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showNotebooksDialog) {
+    if (!isAppLocked && state.showNotebooksDialog) {
         NotebooksDialog(
             notebooks = state.quotaState.notebooks,
             activeNotebookId = state.quotaState.activeNotebookId,
@@ -1601,7 +1634,7 @@ fun RambleApp(
         )
     }
 
-    if (state.showGuidedPromptsSheet) {
+    if (!isAppLocked && state.showGuidedPromptsSheet) {
         GuidedPromptsSheet(
             activePrompt = state.activeGuidedPrompt,
             onDismiss = { viewModel.setGuidedPromptsSheetVisible(false) },
@@ -1611,13 +1644,15 @@ fun RambleApp(
     }
 
     val quoteNote = state.quoteCardNote
-    if (quoteNote != null) {
+    if (!isAppLocked && quoteNote != null) {
         QuoteCardSheet(
             note = quoteNote,
             onDismiss = { viewModel.closeQuoteCard() },
             onShareImage = { bitmap, title ->
                 val shared = QuoteCardRenderer.shareQuoteCardImage(context, bitmap, title)
-                if (!shared) {
+                if (shared) {
+                    viewModel.recordNoteSharedOrExported(isExport = false)
+                } else {
                     viewModel.postMessage("Could not launch image share sheet.")
                 }
             },
@@ -1627,7 +1662,7 @@ fun RambleApp(
         )
     }
 
-    if (showManageTagsDialog) {
+    if (!isAppLocked && showManageTagsDialog) {
         val tagCounts = remember(state.notes) {
             state.notes
                 .filter { !it.isTrashed }
@@ -1646,7 +1681,7 @@ fun RambleApp(
         )
     }
 
-    if (showBulkMoveDialog) {
+    if (!isAppLocked && showBulkMoveDialog) {
         BulkMoveNotebookDialog(
             selectedCount = state.selectedNoteIds.size,
             notebooks = state.quotaState.notebooks,
@@ -1658,19 +1693,18 @@ fun RambleApp(
         )
     }
 
-    if (state.showWelcomeOnboarding) {
+    if (!isAppLocked && state.showWelcomeOnboarding) {
         WelcomeOnboardingOverlay(
             currentTextSize = state.quotaState.textSizeScale,
             autoFilingEnabled = state.quotaState.autoFilingEnabled,
-            showStarterNoteOption = state.notes.isEmpty(),
             onSelectTextSize = { viewModel.setTextSizeScale(it) },
             onToggleAutoFiling = { viewModel.setAutoFilingEnabled(it) },
-            onFinish = { addStarter -> viewModel.completeOnboarding(addStarter) }
+            onFinish = { viewModel.completeOnboarding() }
         )
     }
 
     val pendingSuggestion = state.activeSuggestion
-    if (pendingSuggestion != null && !state.showWelcomeOnboarding) {
+    if (!isAppLocked && pendingSuggestion != null && !state.showWelcomeOnboarding) {
         EngagementSuggestionDialog(
             type = pendingSuggestion,
             versionLabel = state.availableUpdateVersionName,
@@ -1815,7 +1849,13 @@ private fun BulkMoveNotebookDialog(
             Text("Move $selectedCount ${if (selectedCount == 1) "note" else "notes"}")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Surface(
                     onClick = { onSelectNotebook(null) },
                     shape = RoundedCornerShape(12.dp),
@@ -2037,7 +2077,7 @@ private fun FeedFilterChipBar(
                 onClick = onToggleSelectionMode,
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Filled.MergeType,
+                        imageVector = Icons.AutoMirrored.Filled.MergeType,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -2090,7 +2130,7 @@ private fun FeedFilterChipBar(
                 onClick = onManageTags,
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Filled.Label,
+                        imageVector = Icons.AutoMirrored.Filled.Label,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp)
                     )
@@ -2147,7 +2187,7 @@ private fun SwipeActionBackground(
     val bgColor = when {
         isPinSwipe -> MaterialTheme.colorScheme.secondaryContainer
         isArchiveSwipe -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        else -> Color.Transparent
     }
 
     Box(
@@ -2216,6 +2256,7 @@ private fun RambleTopHeader(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -2284,7 +2325,7 @@ private fun RambleTopHeader(
                     modifier = Modifier.testTag("header_quota_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (quotaState.byokActive) {
@@ -2384,7 +2425,7 @@ private fun RambleTopHeader(
             }
         }
 
-        AnimatedVisibility(visible = isSearchActive || !searchFilters.isEmpty) {
+        AnimatedVisibility(visible = isSearchActive || (selectedTab == AppTab.FEED && !searchFilters.isEmpty)) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2405,97 +2446,104 @@ private fun RambleTopHeader(
                     )
                 }
 
-                // Smart Search Filter Strip: Date range, Media/Tasks toggles, Output Modes, Clear
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!searchFilters.isEmpty) {
-                        AssistChip(
-                            onClick = onClearSearchFilters,
+                // Smart Search Filter Strip (note-only filters hidden on Tasks tab)
+                if (selectedTab == AppTab.FEED) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!searchFilters.isEmpty) {
+                            AssistChip(
+                                onClick = onClearSearchFilters,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = { Text("Clear (${searchFilters.activeCount})") },
+                                modifier = Modifier.testTag("search_filter_clear")
+                            )
+                        }
+
+                        listOf(
+                            DateRangeFilter.TODAY,
+                            DateRangeFilter.LAST_7_DAYS,
+                            DateRangeFilter.LAST_30_DAYS
+                        ).forEach { range ->
+                            FilterChip(
+                                selected = searchFilters.dateRange == range,
+                                onClick = { onSelectDateRange(range) },
+                                label = { Text(range.label) },
+                                modifier = Modifier.testTag("search_filter_date_${range.name.lowercase()}")
+                            )
+                        }
+
+                        FilterChip(
+                            selected = searchFilters.hasAudioOnly,
+                            onClick = onToggleHasAudio,
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Filled.Close,
+                                    imageVector = Icons.Filled.GraphicEq,
                                     contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             },
-                            label = { Text("Clear (${searchFilters.activeCount})") },
-                            modifier = Modifier.testTag("search_filter_clear")
+                            label = { Text("Has Audio") },
+                            modifier = Modifier.testTag("search_filter_audio")
                         )
-                    }
 
-                    listOf(
-                        DateRangeFilter.TODAY,
-                        DateRangeFilter.LAST_7_DAYS,
-                        DateRangeFilter.LAST_30_DAYS
-                    ).forEach { range ->
                         FilterChip(
-                            selected = searchFilters.dateRange == range,
-                            onClick = { onSelectDateRange(range) },
-                            label = { Text(range.label) },
-                            modifier = Modifier.testTag("search_filter_date_${range.name.lowercase()}")
+                            selected = searchFilters.hasOpenTasksOnly,
+                            onClick = onToggleHasOpenTasks,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = { Text("Open Tasks") },
+                            modifier = Modifier.testTag("search_filter_tasks")
                         )
-                    }
 
-                    FilterChip(
-                        selected = searchFilters.hasAudioOnly,
-                        onClick = onToggleHasAudio,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = { Text("Has Audio") },
-                        modifier = Modifier.testTag("search_filter_audio")
-                    )
-
-                    FilterChip(
-                        selected = searchFilters.hasOpenTasksOnly,
-                        onClick = onToggleHasOpenTasks,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Checklist,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = { Text("Open Tasks") },
-                        modifier = Modifier.testTag("search_filter_tasks")
-                    )
-
-                    FilterChip(
-                        selected = searchFilters.hasPhotoOnly,
-                        onClick = onToggleHasPhoto,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Image,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = { Text("Has Photo") },
-                        modifier = Modifier.testTag("search_filter_photo")
-                    )
-
-                    OutputMode.entries.forEach { mode ->
                         FilterChip(
-                            selected = searchFilters.modeKey == mode.key,
-                            onClick = { onSelectModeFilter(mode.key) },
-                            label = { Text(mode.label) },
-                            modifier = Modifier.testTag("search_filter_mode_${mode.key}")
+                            selected = searchFilters.hasPhotoOnly,
+                            onClick = onToggleHasPhoto,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Image,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = { Text("Has Photo") },
+                            modifier = Modifier.testTag("search_filter_photo")
                         )
+
+                        OutputMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = searchFilters.modeKey == mode.key,
+                                onClick = { onSelectModeFilter(mode.key) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("search_filter_mode_${mode.key}")
+                            )
+                        }
                     }
                 }
 
-                if (searchQuery.isNotBlank() || !searchFilters.isEmpty) {
+                if (searchQuery.isNotBlank() || (selectedTab == AppTab.FEED && !searchFilters.isEmpty)) {
+                    val unitLabel = if (selectedTab == AppTab.TASKS) {
+                        if (filteredResultCount == 1) "task" else "tasks"
+                    } else {
+                        if (filteredResultCount == 1) "note" else "notes"
+                    }
                     Text(
-                        text = "$filteredResultCount matching ${if (filteredResultCount == 1) "note" else "notes"}",
+                        text = "$filteredResultCount matching $unitLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -2544,7 +2592,7 @@ private fun HeaderTabPill(
                     Text(
                         text = badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }

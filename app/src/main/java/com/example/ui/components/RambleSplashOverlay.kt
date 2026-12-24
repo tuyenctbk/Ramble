@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -93,6 +94,13 @@ fun RambleSplashOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                }
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -122,7 +130,7 @@ fun RambleSplashOverlay(
                         .scale(iconScale.value)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_ramble_icon_v2_1798097391728),
+                        painter = painterResource(id = R.drawable.ic_ramble_brand_mark),
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

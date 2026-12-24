@@ -8,12 +8,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +26,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
@@ -59,10 +67,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -72,21 +82,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CalendarActionPayload
 import com.example.data.local.EmailActionPayload
+import com.example.data.local.QuotaPreferences
 import com.example.data.local.TaskPriority
 import com.example.ui.AggregatedTaskItem
 import com.example.ui.ReadyCalendarItem
 import com.example.ui.ReadyEmailItem
 import com.example.ui.TaskInboxFilter
-
-import com.example.data.local.QuotaPreferences
 import com.example.worker.TaskReminderWorker
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private val DUE_DATE_PRESETS = listOf("Today", "Tomorrow", "Friday", "Next Week")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ActionInboxView(
     tasks: List<AggregatedTaskItem>,
@@ -112,6 +122,7 @@ fun ActionInboxView(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     var reminderTargetTask by remember { mutableStateOf<AggregatedTaskItem?>(null) }
     var quickTaskInput by remember { mutableStateOf("") }
     var quickPriority by remember { mutableStateOf(TaskPriority.MEDIUM) }
@@ -135,25 +146,28 @@ fun ActionInboxView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val submitQuickTask = {
+                        if (quickTaskInput.isNotBlank()) {
+                            onAddTask(quickTaskInput, quickPriority, quickDueHint)
+                            quickTaskInput = ""
+                            quickPriority = TaskPriority.MEDIUM
+                            quickDueHint = ""
+                        }
+                    }
                     OutlinedTextField(
                         value = quickTaskInput,
                         onValueChange = { quickTaskInput = it },
                         placeholder = { Text("Add a quick action item…") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitQuickTask() }),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("quick_add_task_input")
                     )
                     FilledTonalIconButton(
-                        onClick = {
-                            if (quickTaskInput.isNotBlank()) {
-                                onAddTask(quickTaskInput, quickPriority, quickDueHint)
-                                quickTaskInput = ""
-                                quickPriority = TaskPriority.MEDIUM
-                                quickDueHint = ""
-                            }
-                        },
+                        onClick = submitQuickTask,
                         enabled = quickTaskInput.isNotBlank(),
                         modifier = Modifier.testTag("quick_add_task_button")
                     ) {
@@ -403,25 +417,23 @@ fun ActionInboxView(
                 key = { "${it.noteId}_${it.taskIndex}_${it.text.hashCode()}" }
             ) { item ->
                 val isHighPriority = item.priority == TaskPriority.HIGH && !item.isChecked
-                val dismissState = rememberSwipeToDismissBoxState(
-                    confirmValueChange = { target ->
+                val dismissState = rememberSwipeToDismissBoxState()
+                SwipeToDismissBox(
+                    state = dismissState,
+                    onDismiss = { target ->
                         when (target) {
                             SwipeToDismissBoxValue.StartToEnd -> {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onToggleTask(item.noteId, item.taskIndex)
-                                false
+                                coroutineScope.launch { dismissState.reset() }
                             }
                             SwipeToDismissBoxValue.EndToStart -> {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onDeleteTask(item.noteId, item.taskIndex)
-                                true
                             }
-                            SwipeToDismissBoxValue.Settled -> false
+                            SwipeToDismissBoxValue.Settled -> Unit
                         }
-                    }
-                )
-                SwipeToDismissBox(
-                    state = dismissState,
+                    },
                     modifier = Modifier.animateItem(),
                     backgroundContent = {
                         val isCompleteSwipe = dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
@@ -429,7 +441,7 @@ fun ActionInboxView(
                         val bgColor = when {
                             isCompleteSwipe -> MaterialTheme.colorScheme.secondaryContainer
                             isDeleteSwipe -> MaterialTheme.colorScheme.errorContainer
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                            else -> Color.Transparent
                         }
                         Box(
                             modifier = Modifier
@@ -526,13 +538,12 @@ fun ActionInboxView(
 
                                 // Priority, Due Date & Active Reminder badges
                                 val reminderKey = QuotaPreferences.taskReminderKey(item.noteId, item.taskIndex)
-                                val scheduledReminderMs = taskReminders[reminderKey]
-                                val hasActiveReminder = scheduledReminderMs != null && scheduledReminderMs > System.currentTimeMillis()
-                                if (item.priority != TaskPriority.MEDIUM || item.dueHint.isNotBlank() || hasActiveReminder) {
+                                val activeReminderMs = taskReminders[reminderKey]?.takeIf { it > System.currentTimeMillis() }
+                                if (item.priority != TaskPriority.MEDIUM || item.dueHint.isNotBlank() || activeReminderMs != null) {
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
+                                    FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         if (item.priority != TaskPriority.MEDIUM) {
                                             val chipBg = if (item.priority == TaskPriority.HIGH) {
@@ -594,7 +605,7 @@ fun ActionInboxView(
                                             }
                                         }
 
-                                        if (hasActiveReminder && scheduledReminderMs != null) {
+                                        if (activeReminderMs != null) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
@@ -611,7 +622,7 @@ fun ActionInboxView(
                                                         modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
-                                                        text = formatReminderLabel(scheduledReminderMs),
+                                                        text = formatReminderLabel(activeReminderMs),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                                     )
@@ -738,7 +749,14 @@ fun ActionInboxView(
             onDismissRequest = { editingTask = null },
             title = { Text("Edit Task") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     OutlinedTextField(
                         value = editDraftText,
                         onValueChange = { editDraftText = it },
@@ -843,7 +861,13 @@ fun ActionInboxView(
             },
             title = { Text("Remind Me") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = targetRemind.text,
                         style = MaterialTheme.typography.bodyMedium,

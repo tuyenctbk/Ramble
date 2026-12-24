@@ -3,7 +3,11 @@
     <color name="ramble_splash_bg_light">#FFFAF7F2</color>
     <color name="ramble_splash_bg_dark">#FF141311</color>
     <color name="ramble_icon_bg">#FF1A1917</color>
-    <color name="ramble_vermilion">#FFE64A2E</color>
+    <color name="ramble_vermilion">#FFD43E22</color>
+    <color name="widget_bg">#FFFAF6F1</color>
+    <color name="widget_border">#FFE7DFD3</color>
+    <color name="widget_text_primary">#FF1F1B18</color>
+    <color name="widget_text_secondary">#FF6B6259</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>
