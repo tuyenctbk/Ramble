@@ -1,5 +1,9 @@
 package com.example
 
+import androidx.activity.result.contract.ActivityResultContracts
+import com.example.update.InAppUpdateController
+import com.example.update.InAppUpdateHost
+
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -38,6 +42,14 @@ sealed interface IncomingAppEvent {
 }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var inAppUpdateController: InAppUpdateController
+
+    private val inAppUpdateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        inAppUpdateController.handleActivityResult(result.resultCode)
+    }
+
 
     private var quickRecordTrigger by mutableIntStateOf(0)
     private var incomingEvent by mutableStateOf<IncomingAppEvent?>(null)
@@ -46,6 +58,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        inAppUpdateController = InAppUpdateController(this).also {
+            it.attach(inAppUpdateLauncher)
+        }
+        inAppUpdateController.checkForUpdates(manual = false, autoLaunchFlow = true)
         // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
         configureAppCheck(this, intent)
 
@@ -56,6 +72,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            InAppUpdateHost(controller = inAppUpdateController) {
+
             val viewModel: RambleViewModel = viewModel()
             val screenState by viewModel.uiState.collectAsStateWithLifecycle()
             LaunchedEffect(screenState.quotaState.biometricLockEnabled) {
@@ -82,6 +100,8 @@ class MainActivity : ComponentActivity() {
                         onFinished = { showSplash = false }
                     )
                 }
+            }
+        
             }
         }
     }
@@ -142,5 +162,25 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_DIGEST = "com.soloprono.rambleaction.action.OPEN_DIGEST"
         const val ACTION_MORNING_PLAN = "com.soloprono.rambleaction.action.MORNING_PLAN"
         const val ACTION_TYPE_NOTE = "com.soloprono.rambleaction.action.TYPE_NOTE"
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::inAppUpdateController.isInitialized) inAppUpdateController.onStart()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::inAppUpdateController.isInitialized) inAppUpdateController.resumeStalledUpdateIfNeeded()
+    }
+
+    override fun onStop() {
+        if (::inAppUpdateController.isInitialized) inAppUpdateController.onStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (::inAppUpdateController.isInitialized) inAppUpdateController.onDestroy()
+        super.onDestroy()
     }
 }
